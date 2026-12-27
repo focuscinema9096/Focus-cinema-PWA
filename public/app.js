@@ -434,6 +434,24 @@
           </table>
         </div>
       </div>
+
+      ${advBookingsHtml}
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>2-Month Income Comparison Calculator</h3>
+          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+        </div>
+        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
+          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stA.billing)}</b><div class="muted">${inr(stA.collected)} coll &bull; ${inr(stA.pending)} pend</div></div>
+          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stB.billing)}</b><div class="muted">${inr(stB.collected)} coll &bull; ${inr(stB.pending)} pend</div></div>
+          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${inr(stA.billing + stB.billing)}</b><div class="muted">${inr(stA.collected + stB.collected)} coll &bull; ${inr(stA.pending + stB.pending)} pend</div></div>
+        </div>
+      </div>
     `;
   }
 
@@ -573,6 +591,24 @@
           </table>
         </div>
       </div>
+
+      ${advBookingsHtml}
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>2-Month Income Comparison Calculator</h3>
+          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+        </div>
+        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
+          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stA.billing)}</b><div class="muted">${inr(stA.collected)} coll &bull; ${inr(stA.pending)} pend</div></div>
+          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stB.billing)}</b><div class="muted">${inr(stB.collected)} coll &bull; ${inr(stB.pending)} pend</div></div>
+          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${inr(stA.billing + stB.billing)}</b><div class="muted">${inr(stA.collected + stB.collected)} coll &bull; ${inr(stA.pending + stB.pending)} pend</div></div>
+        </div>
+      </div>
     `;
   }
 
@@ -640,15 +676,7 @@
       return `${Math.abs(diff)}d ago`;
     };
 
-    return `
-      <div class="kpis">
-        <div class="kpi-card"><small>Shoots Count (${state.filters.clientYear === "All" ? "All Time" : state.filters.clientYear})</small><b>${rows.length}</b></div>
-        <div class="kpi-card"><small>Total Billing</small><b>${inr(totalBilling)}</b></div>
-        <div class="kpi-card"><small>Advance / Collected</small><b style="color:var(--ok);">${inr(totalCollected)}</b></div>
-        <div class="kpi-card"><small>Pending Balance</small><b style="color:var(--accent);">${inr(totalPending)}</b></div>
-        <div class="kpi-card"><small>Delivered</small><b>${delivered} / ${rows.length}</b></div>
-      </div>
-
+    const advBookingsHtml = `
       <div class="card no-print" style="background:linear-gradient(135deg, rgba(255,251,235,0.92), rgba(254,243,199,0.72));border:1.5px solid #F59E0B;">
         <div class="card-head" style="margin-bottom:12px;">
           <div>
@@ -675,27 +703,21 @@
           `).join("") : `<div class="muted">No pending advance bookings right now.</div>`}
         </div>
       </div>
+    `;
+
+    return `
+      <div class="kpis">
+        <div class="kpi-card"><small>Shoots Count (${state.filters.clientYear === "All" ? "All Time" : state.filters.clientYear})</small><b>${rows.length}</b></div>
+        <div class="kpi-card"><small>Total Billing</small><b>${inr(totalBilling)}</b></div>
+        <div class="kpi-card"><small>Advance / Collected</small><b style="color:var(--ok);">${inr(totalCollected)}</b></div>
+        <div class="kpi-card"><small>Pending Balance</small><b style="color:var(--accent);">${inr(totalPending)}</b></div>
+        <div class="kpi-card"><small>Delivered</small><b>${delivered} / ${rows.length}</b></div>
+      </div>
 
       <div class="profiles-bar no-print">
         <span class="mono muted" style="font-size:11px;font-weight:700;">YEAR SEGREGATION:</span>
         <button class="profile-chip ${state.filters.clientYear === "All" ? "active" : ""}" data-cyear="All">All Years (${state.clients.length} &bull; ${inr(state.clients.reduce((s, c) => s + Number(c.fee || 0), 0))})</button>
         ${yearSummary.map((ys) => `<button class="profile-chip ${state.filters.clientYear === ys.y ? "active" : ""}" data-cyear="${ys.y}">${ys.y} (${ys.count} shoots &bull; ${inr(ys.bill)})</button>`).join("")}
-      </div>
-
-      <div class="card no-print">
-        <div class="card-head">
-          <h3>2-Month Income Comparison Calculator</h3>
-          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
-        </div>
-        <div class="form-grid">
-          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
-          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
-        </div>
-        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
-          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stA.billing)}</b><div class="muted">${inr(stA.collected)} coll &bull; ${inr(stA.pending)} pend</div></div>
-          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stB.billing)}</b><div class="muted">${inr(stB.collected)} coll &bull; ${inr(stB.pending)} pend</div></div>
-          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${inr(stA.billing + stB.billing)}</b><div class="muted">${inr(stA.collected + stB.collected)} coll &bull; ${inr(stA.pending + stB.pending)} pend</div></div>
-        </div>
       </div>
 
       <div class="card">
@@ -772,6 +794,24 @@
           </table>
         </div>
       </div>
+
+      ${advBookingsHtml}
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>2-Month Income Comparison Calculator</h3>
+          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+        </div>
+        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
+          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stA.billing)}</b><div class="muted">${inr(stA.collected)} coll &bull; ${inr(stA.pending)} pend</div></div>
+          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stB.billing)}</b><div class="muted">${inr(stB.collected)} coll &bull; ${inr(stB.pending)} pend</div></div>
+          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${inr(stA.billing + stB.billing)}</b><div class="muted">${inr(stA.collected + stB.collected)} coll &bull; ${inr(stA.pending + stB.pending)} pend</div></div>
+        </div>
+      </div>
     `;
   }
 
@@ -822,6 +862,24 @@
           </table>
         </div>
       </div>
+
+      ${advBookingsHtml}
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>2-Month Income Comparison Calculator</h3>
+          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+        </div>
+        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
+          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stA.billing)}</b><div class="muted">${inr(stA.collected)} coll &bull; ${inr(stA.pending)} pend</div></div>
+          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stB.billing)}</b><div class="muted">${inr(stB.collected)} coll &bull; ${inr(stB.pending)} pend</div></div>
+          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${inr(stA.billing + stB.billing)}</b><div class="muted">${inr(stA.collected + stB.collected)} coll &bull; ${inr(stA.pending + stB.pending)} pend</div></div>
+        </div>
+      </div>
     `;
   }
 
@@ -860,6 +918,24 @@
               `).join("")}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      ${advBookingsHtml}
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>2-Month Income Comparison Calculator</h3>
+          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+        </div>
+        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
+          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stA.billing)}</b><div class="muted">${inr(stA.collected)} coll &bull; ${inr(stA.pending)} pend</div></div>
+          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stB.billing)}</b><div class="muted">${inr(stB.collected)} coll &bull; ${inr(stB.pending)} pend</div></div>
+          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${inr(stA.billing + stB.billing)}</b><div class="muted">${inr(stA.collected + stB.collected)} coll &bull; ${inr(stA.pending + stB.pending)} pend</div></div>
         </div>
       </div>
     `;
