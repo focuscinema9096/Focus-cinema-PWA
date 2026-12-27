@@ -636,6 +636,19 @@
       return { y, count: yrRows.length, bill: yrBill };
     });
 
+    const todayISO = new Date().toISOString().slice(0, 10);
+    const advBookings = state.clients
+      .filter((c) => c.shoot_status === "Scheduled" && (c.payment_status === "Advance" || Number(c.advance || 0) > 0))
+      .sort((a, b) => String(a.shoot_date || "9999-12-31").localeCompare(String(b.shoot_date || "9999-12-31")));
+
+    const daysBadge = (iso) => {
+      if (!iso) return "Date TBD";
+      const diff = Math.round((new Date(iso + "T00:00:00") - new Date(todayISO + "T00:00:00")) / 86400000);
+      if (diff === 0) return "TODAY";
+      if (diff > 0) return `In ${diff} day${diff === 1 ? "" : "s"}`;
+      return `${Math.abs(diff)}d ago`;
+    };
+
     return `
       <div class="kpis">
         <div class="kpi-card"><small>Shoots Count (${state.filters.clientYear === "All" ? "All Time" : state.filters.clientYear})</small><b>${rows.length}</b></div>
@@ -643,6 +656,33 @@
         <div class="kpi-card"><small>Advance / Collected</small><b style="color:var(--ok);">${inr(totalCollected)}</b></div>
         <div class="kpi-card"><small>Pending Balance</small><b style="color:var(--accent);">${inr(totalPending)}</b></div>
         <div class="kpi-card"><small>Delivered</small><b>${delivered} / ${rows.length}</b></div>
+      </div>
+
+      <div class="card no-print" style="background:linear-gradient(135deg, rgba(255,251,235,0.92), rgba(254,243,199,0.72));border:1.5px solid #F59E0B;">
+        <div class="card-head" style="margin-bottom:12px;">
+          <div>
+            <h3 style="color:#92400E;">Upcoming Advance Bookings (${advBookings.length})</h3>
+            <div class="muted" style="color:#78350F;">Shoots with advance payment received &amp; status still Scheduled</div>
+          </div>
+          <span class="pill pill-advance">${inr(advBookings.reduce((s, c) => s + Number(c.advance || 0), 0))} Advance Received</span>
+        </div>
+        <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));">
+          ${advBookings.length ? advBookings.map((c) => `
+            <div style="padding:14px;border-radius:16px;background:rgba(255,255,255,0.9);border:1px solid rgba(245,158,11,0.45);display:flex;flex-direction:column;gap:6px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <span class="mono" style="font-weight:700;font-size:12px;color:#B91C1C;">${formatINDate(c.shoot_date)}</span>
+                <span class="pill pill-advance">${daysBadge(c.shoot_date)}</span>
+              </div>
+              <div style="font-weight:700;font-size:14.5px;">${esc(c.client_name)}</div>
+              <div class="muted">${esc(c.project_shoot)} &bull; ${esc(c.location || "TBD")}</div>
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-top:2px;">
+                <span>Adv: <b style="color:var(--ok);">${inr(c.advance)}</b></span>
+                <span>Bal: <b style="color:var(--accent);">${inr(rowPending(c))}</b></span>
+              </div>
+              <button class="btn btn-dark btn-sm mark-shot-done-btn" data-id="${c.id}" style="margin-top:4px;">Mark Shot Done</button>
+            </div>
+          `).join("") : `<div class="muted">No pending advance bookings right now.</div>`}
+        </div>
       </div>
 
       <div class="profiles-bar no-print">
@@ -1086,6 +1126,15 @@
         render();
       };
     }
+    document.querySelectorAll(".mark-shot-done-btn").forEach((b) => {
+      b.onclick = async () => {
+        const res = await api(`/api/clients/${b.dataset.id}`, { method: "PATCH", body: { shoot_status: "Shot Done" } });
+        const i = state.clients.findIndex((c) => c.id === res.client.id);
+        if (i >= 0) state.clients[i] = res.client;
+        showToast("Marked Shot Done");
+        render();
+      };
+    });
     document.querySelectorAll("[data-cyear]").forEach((b) => {
       b.onclick = () => { state.filters.clientYear = b.dataset.cyear; render(); };
     });
