@@ -278,9 +278,9 @@
 
   function renderLogin() {
     const tabMeta = {
-      editor: { title: "Editor Login", hint: "Sign in with your assigned Editor ID & Password.", demo: [["Amaan.fc", "amaan123", "Amaan Shaikh (Amaan.fc)"], ["Jishan.fc", "jishan123", "Jishan Khan (Jishan.fc)"]] },
-      admin_manager: { title: "Manager Login", hint: "Restricted Editor Control Panel — Main Admin-issued Manager credentials only.", demo: [["jishan.focuscinema", "jishan2008", "Jishan Khan (jishan.focuscinema)"]] },
-      main_admin: { title: "Main Admin", hint: "Full studio control: Client Sheet, PDF Vault, Editors, Salaries & Focus AI.", demo: [["ADM-001", "admin2026", "Main Admin (ADM-001)"]] },
+      editor: { title: "Editor Login", hint: "Sign in with your assigned Editor ID & Password." },
+      admin_manager: { title: "Manager Login", hint: "Restricted Editor Control Panel — Main Admin-issued Manager credentials only." },
+      main_admin: { title: "Main Admin", hint: "Full studio control: Client Sheet, PDF Vault, Editors, Salaries & Focus AI." },
     }[state.loginTab];
 
     appEl.innerHTML = `
@@ -305,21 +305,12 @@
             <div id="login-err" class="muted" style="color:var(--bad);margin-bottom:10px;"></div>
             <button type="submit" class="btn btn-primary" style="width:100%;">Sign In (${tabMeta.title})</button>
           </form>
-          <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap;">
-            ${tabMeta.demo.map(([id, pw, lbl]) => `<button type="button" class="btn btn-ghost btn-sm demo-fill" data-id="${id}" data-pw="${pw}">Fill ${lbl}</button>`).join("")}
-          </div>
         </div>
       </div>
     `;
 
     document.querySelectorAll("[data-ltab]").forEach((b) => {
       b.onclick = () => { state.loginTab = b.dataset.ltab; render(); };
-    });
-    document.querySelectorAll(".demo-fill").forEach((b) => {
-      b.onclick = () => {
-        document.getElementById("login-id").value = b.dataset.id;
-        document.getElementById("login-pass").value = b.dataset.pw;
-      };
     });
     document.getElementById("login-form").onsubmit = async (e) => {
       e.preventDefault();
