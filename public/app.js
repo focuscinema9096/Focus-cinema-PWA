@@ -566,7 +566,11 @@
                     <td>${esc(t.client_name)}</td>
                     <td><b>${esc(t.work_title)}</b></td>
                     <td class="mono">${formatINDate(t.work_date)}</td>
-                    <td>${pill(t.status)}</td>
+                    <td>${isAdminOrMgr ? `
+                      <select class="mgr-edit-st pill ${t.status === "Assigned" ? "pill-assigned" : t.status === "Editing Now" ? "pill-editing" : t.status === "In Review" ? "pill-review" : "pill-completed"}" data-id="${t.id}" style="width:auto;padding:5px 8px;">
+                        ${["Assigned", "Editing Now", "In Review", "Completed", "Delivered"].map((s) => `<option ${t.status === s ? "selected" : ""}>${s}</option>`).join("")}
+                      </select>` : pill(t.status)}
+                    </td>
                     <td>${esc(t.notes)}</td>
                     <td>
                       ${isAdminOrMgr ? `<button class="btn btn-danger btn-sm del-edit-btn" data-id="${t.id}">Delete</button>` : `<button class="btn btn-ghost btn-sm wf-btn" data-id="${t.id}" data-st="Completed">Complete</button>`}
@@ -1011,6 +1015,15 @@
       };
     }
 
+    document.querySelectorAll(".mgr-edit-st").forEach((sel) => {
+      sel.onchange = async () => {
+        const res = await api(`/api/tasks/${sel.dataset.id}/status`, { method: "PATCH", body: { status: sel.value } });
+        const i = state.tasks.findIndex((t) => t.id === res.task.id);
+        if (i >= 0) state.tasks[i] = res.task;
+        showToast(`Status changed to ${sel.value}`);
+        render();
+      };
+    });
     document.querySelectorAll(".del-edit-btn").forEach((b) => {
       b.onclick = async () => { await api(`/api/tasks/${b.dataset.id}`, { method: "DELETE" }); state.tasks = state.tasks.filter((t) => t.id !== Number(b.dataset.id)); render(); };
     });
