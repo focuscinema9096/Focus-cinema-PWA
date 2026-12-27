@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: focus-cinema-pwa
+    runtime: python
+    plan: free
+    buildCommand: "python3 db.py"
+    startCommand: "python3 server.py"
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.0"

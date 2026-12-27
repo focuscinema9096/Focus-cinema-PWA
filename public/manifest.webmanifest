@@ -1,0 +1,18 @@
+{
+  "name": "Focus Cinema Studio OS",
+  "short_name": "Focus Cinema",
+  "description": "Role-based Progressive Web App for Focus Cinema — Main Admin, Admin Manager, and Video Editors with real-time cross-device sync.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ECE7E2",
+  "theme_color": "#141210",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,1228 @@
+(() => {
+  const TOKEN_KEY = "fc_pwa_token_v2";
+  const CACHE_KEY = "fc_pwa_offline_cache_v2";
+  const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+  const MONTHS_SHORT = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const VAULT_CATS = ["All Packages","Monthly Package","Real Estate","Hospitality","Wedding","Digital Solution","Other"];
+
+  const appEl = document.getElementById("app");
+  const toastEl = document.getElementById("toast-stack");
+
+  const state = {
+    token: localStorage.getItem(TOKEN_KEY) || "",
+    loginTab: "editor",
+    user: null,
+    tab: "editors_work",
+    showSalary: false,
+    drawer: null, // null | 'alerts' | 'focus_ai' | 'backup'
+    syncLive: false,
+    deferredPrompt: null,
+    clients: [],
+    vault: [],
+    users: [],
+    editors: [],
+    tasks: [],
+    alerts: [],
+    salaries: [],
+    aiLog: [{ role: "ai", text: "Namaste! I'm Focus AI. Try: 'Add client Luxe Jewels fee 65000 shoot 29/12/2026', 'Assign edit Launch Reel to Rohan for Luxe Jewels', or 'Open vault Wedding'." }],
+    aiLang: "en-IN",
+    filters: {
+      selectedEditorId: "All",
+      editMonth: "All",
+      editYear: "2026",
+      editStatus: "All",
+      editQuery: "",
+      clientMonth: "All",
+      clientYear: "All",
+      clientPay: "All",
+      clientQuery: "",
+      vaultCat: "All Packages",
+      vaultQuery: "",
+      cmpA: "11-2026",
+      cmpB: "12-2026",
+      copyTargetId: null,
+    },
+  };
+
+  let evtSource = null;
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    state.deferredPrompt = e;
+    render();
+  });
+
+  function esc(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function inr(num) {
+    return "₹" + Number(num || 0).toLocaleString("en-IN");
+  }
+
+  function formatINDate(iso) {
+    if (!iso) return "-";
+    const parts = String(iso).slice(0, 10).split("-");
+    if (parts.length !== 3) return iso;
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+
+  function parseINDateToISO(str) {
+    const m = String(str || "").match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    if (!m) return "";
+    return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  }
+
+  function playAlertChime() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.14);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.26);
+    } catch (_) {}
+  }
+
+  function showToast(msg, withChime = false) {
+    const div = document.createElement("div");
+    div.className = "toast";
+    div.textContent = msg;
+    toastEl.appendChild(div);
+    if (withChime) playAlertChime();
+    setTimeout(() => div.remove(), 4500);
+  }
+
+  function saveOfflineCache() {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        user: state.user,
+        clients: state.clients,
+        vault: state.vault,
+        editors: state.editors,
+        tasks: state.tasks,
+        alerts: state.alerts,
+        salaries: state.salaries,
+      }));
+    } catch (_) {}
+  }
+
+  async function api(path, opts = {}) {
+    const headers = { ...(opts.headers || {}) };
+    if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
+    if (opts.body && typeof opts.body === "object" && !(opts.body instanceof FormData)) {
+      headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(opts.body);
+    }
+    const res = await fetch(path, { ...opts, headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401 && state.token) logout(true);
+      throw new Error(data.error || `Request failed (${res.status})`);
+    }
+    return data;
+  }
+
+  function connectSSE() {
+    if (evtSource) { evtSource.close(); evtSource = null; }
+    if (!state.token) return;
+    evtSource = new EventSource(`/api/events?token=${encodeURIComponent(state.token)}`);
+    evtSource.addEventListener("connected", () => { state.syncLive = true; updateSyncPill(); });
+    evtSource.onerror = () => { state.syncLive = false; updateSyncPill(); };
+
+    const onEv = (type, fn) => {
+      evtSource.addEventListener(type, (ev) => {
+        try {
+          fn(JSON.parse(ev.data).payload || {});
+          saveOfflineCache();
+          render();
+        } catch (_) {}
+      });
+    };
+
+    onEv("task_created", ({ task }) => {
+      if (task && !state.tasks.some((t) => t.id === task.id)) {
+        state.tasks.unshift(task);
+        showToast(`New edit assigned: ${task.work_title}`, true);
+      }
+    });
+    onEv("task_updated", ({ task }) => {
+      if (!task) return;
+      const i = state.tasks.findIndex((t) => t.id === task.id);
+      if (i >= 0) state.tasks[i] = task; else state.tasks.unshift(task);
+    });
+    onEv("task_deleted", ({ id }) => { state.tasks = state.tasks.filter((t) => t.id !== id); });
+    onEv("alert_created", ({ alert }) => {
+      if (alert && !state.alerts.some((a) => a.id === alert.id)) {
+        state.alerts.unshift(alert);
+        showToast(alert.message, true);
+      }
+    });
+    onEv("alerts_read", () => { state.alerts = state.alerts.map((a) => ({ ...a, is_read: 1 })); });
+    onEv("salary_updated", ({ salary }) => {
+      if (!salary) return;
+      const i = state.salaries.findIndex((s) => s.id === salary.id);
+      if (i >= 0) state.salaries[i] = salary; else state.salaries.unshift(salary);
+    });
+    onEv("salary_deleted", ({ id }) => { state.salaries = state.salaries.filter((s) => s.id !== id); });
+    onEv("editor_updated", ({ editor }) => {
+      if (!editor) return;
+      const i = state.editors.findIndex((e) => e.id === editor.id);
+      if (i >= 0) state.editors[i] = editor; else state.editors.push(editor);
+    });
+    onEv("client_updated", ({ action, client, id }) => {
+      if (action === "delete") state.clients = state.clients.filter((c) => c.id !== id);
+      else if (client) {
+        const i = state.clients.findIndex((c) => c.id === client.id);
+        if (i >= 0) state.clients[i] = client; else state.clients.unshift(client);
+      }
+    });
+    onEv("vault_updated", ({ action, item, id }) => {
+      if (action === "delete") state.vault = state.vault.filter((v) => v.id !== id);
+      else if (item) state.vault.unshift(item);
+    });
+    onEv("credentials_updated", ({ action, user, id }) => {
+      if (action === "delete") state.users = state.users.filter((u) => u.id !== id);
+      else if (user) {
+        const i = state.users.findIndex((u) => u.id === user.id);
+        if (i >= 0) state.users[i] = user; else state.users.push(user);
+      }
+    });
+  }
+
+  function updateSyncPill() {
+    const dot = document.querySelector(".sync-dot");
+    const label = document.querySelector(".sync-label");
+    if (dot && label) {
+      dot.classList.toggle("live", state.syncLive);
+      label.textContent = state.syncLive ? "Live Cloud Sync" : "Offline / Reconnecting";
+    }
+  }
+
+  async function bootstrap() {
+    if (!state.token) { render(); return; }
+    try {
+      const data = await api("/api/bootstrap");
+      state.user = data.user;
+      state.clients = data.clients || [];
+      state.vault = data.vault || [];
+      state.users = data.users || [];
+      state.editors = data.editors || [];
+      state.tasks = data.tasks || [];
+      state.alerts = data.alerts || [];
+      state.salaries = data.salaries || [];
+      state.showSalary = false;
+      state.tab = state.user.role === "main_admin" ? "clients" : "editors_work";
+      saveOfflineCache();
+      connectSSE();
+      render();
+    } catch (err) {
+      const cached = localStorage.getItem(CACHE_KEY);
+      if (cached) {
+        try {
+          const c = JSON.parse(cached);
+          if (c.user) { Object.assign(state, c); state.syncLive = false; render(); return; }
+        } catch (_) {}
+      }
+      state.token = "";
+      localStorage.removeItem(TOKEN_KEY);
+      render();
+    }
+  }
+
+  async function logout(silent = false) {
+    if (!silent && state.token) {
+      try { await api("/api/logout", { method: "POST" }); } catch (_) {}
+    }
+    if (evtSource) evtSource.close();
+    evtSource = null;
+    state.token = "";
+    state.user = null;
+    state.syncLive = false;
+    state.drawer = null;
+    localStorage.removeItem(TOKEN_KEY);
+    render();
+  }
+
+  function pill(status) {
+    const cls = {
+      "Assigned": "pill-assigned",
+      "Editing Now": "pill-editing",
+      "In Review": "pill-review",
+      "Completed": "pill-completed",
+      "Delivered": "pill-delivered",
+      "Paid": "pill-paid",
+      "Advance": "pill-advance",
+      "Pending": "pill-pending",
+      "Received": "pill-received",
+      "Scheduled": "pill-scheduled",
+      "Shot Done": "pill-shot",
+      "In Edit": "pill-inedit",
+    }[status] || "pill-pending";
+    return `<span class="pill ${cls}">${esc(status)}</span>`;
+  }
+
+  function renderLogin() {
+    const tabMeta = {
+      editor: { title: "Editor Login", hint: "Sign in with your assigned Editor ID & Password.", demo: [["Amaan.fc", "amaan123", "Amaan Shaikh (Amaan.fc)"], ["Jishan.fc", "jishan123", "Jishan Khan (Jishan.fc)"]] },
+      admin_manager: { title: "Manager Login", hint: "Restricted Editor Control Panel — Main Admin-issued Manager credentials only.", demo: [["jishan.focuscinema", "jishan2008", "Jishan Khan (jishan.focuscinema)"]] },
+      main_admin: { title: "Main Admin", hint: "Full studio control: Client Sheet, PDF Vault, Editors, Salaries & Focus AI.", demo: [["ADM-001", "admin2026", "Main Admin (ADM-001)"]] },
+    }[state.loginTab];
+
+    appEl.innerHTML = `
+      <div class="gate-wrap">
+        <div class="gate-card">
+          <div class="brand-row">
+            <img src="/icon.svg" alt="Focus Cinema">
+            <div>
+              <h2 class="display">Focus Cinema</h2>
+              <div class="muted mono" style="font-size:11px;">STUDIO SOFTWARE &bull; STANDALONE PWA</div>
+            </div>
+          </div>
+          <div class="login-tabs">
+            <button class="login-tab ${state.loginTab === "editor" ? "active" : ""}" data-ltab="editor">Editor Login</button>
+            <button class="login-tab ${state.loginTab === "admin_manager" ? "active" : ""}" data-ltab="admin_manager">Manager Login</button>
+            <button class="login-tab ${state.loginTab === "main_admin" ? "active" : ""}" data-ltab="main_admin">Main Admin</button>
+          </div>
+          <p class="muted" style="margin-bottom:14px;">${tabMeta.hint}</p>
+          <form id="login-form">
+            <div class="field"><label>Login ID</label><input id="login-id" placeholder="Enter ID" required></div>
+            <div class="field"><label>Password</label><input id="login-pass" type="password" placeholder="Enter password" required></div>
+            <div id="login-err" class="muted" style="color:var(--bad);margin-bottom:10px;"></div>
+            <button type="submit" class="btn btn-primary" style="width:100%;">Sign In (${tabMeta.title})</button>
+          </form>
+          <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap;">
+            ${tabMeta.demo.map(([id, pw, lbl]) => `<button type="button" class="btn btn-ghost btn-sm demo-fill" data-id="${id}" data-pw="${pw}">Fill ${lbl}</button>`).join("")}
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.querySelectorAll("[data-ltab]").forEach((b) => {
+      b.onclick = () => { state.loginTab = b.dataset.ltab; render(); };
+    });
+    document.querySelectorAll(".demo-fill").forEach((b) => {
+      b.onclick = () => {
+        document.getElementById("login-id").value = b.dataset.id;
+        document.getElementById("login-pass").value = b.dataset.pw;
+      };
+    });
+    document.getElementById("login-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("login-err");
+      errEl.textContent = "";
+      try {
+        const res = await api("/api/login", {
+          method: "POST",
+          body: {
+            id: document.getElementById("login-id").value.trim(),
+            passcode: document.getElementById("login-pass").value.trim(),
+            login_tab: state.loginTab,
+          },
+        });
+        state.token = res.token;
+        localStorage.setItem(TOKEN_KEY, res.token);
+        await bootstrap();
+      } catch (err) {
+        errEl.textContent = err.message;
+      }
+    };
+  }
+
+  function renderTopBar() {
+    const role = state.user.role;
+    const roleLabel = role === "main_admin" ? "Main Admin" : role === "admin_manager" ? "Admin Manager" : "Video Editor";
+    const unread = state.alerts.filter((a) => !a.is_read).length;
+
+    return `
+      <header class="topbar">
+        <div class="topbar-left">
+          <img src="/icon.svg" alt="Focus Cinema" style="width:36px;height:36px;border-radius:10px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h2 class="display">Focus Cinema</h2>
+              <span class="role-badge ${esc(role)}">${roleLabel}</span>
+            </div>
+            <div class="muted mono" style="font-size:11px;">${esc(state.user.name)} &bull; ${esc(state.user.id)}</div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="sync-pill"><span class="sync-dot ${state.syncLive ? "live" : ""}"></span><span class="sync-label">${state.syncLive ? "Live Cloud Sync" : "Offline Cache"}</span></div>
+          <button id="toggle-salary-btn" class="btn ${state.showSalary ? "btn-dark" : "btn-ghost"} btn-sm">Salary</button>
+          ${role !== "editor" ? `<button id="open-alerts-btn" class="btn btn-ghost btn-sm">Alerts (${unread})</button>` : ""}
+          ${role === "main_admin" ? `<button id="open-ai-btn" class="btn btn-primary btn-sm">Focus AI</button>` : ""}
+          ${role === "main_admin" ? `<button id="open-backup-btn" class="btn btn-ghost btn-sm">Backup / Restore</button>` : ""}
+          ${state.deferredPrompt ? `<button id="install-pwa-btn" class="btn btn-dark btn-sm">Install App</button>` : ""}
+          <button id="logout-btn" class="btn btn-ghost btn-sm">Sign Out</button>
+        </div>
+      </header>
+    `;
+  }
+
+  function renderMainTabs() {
+    if (state.showSalary) return "";
+    if (state.user.role === "main_admin") {
+      const items = [
+        ["clients", "Client & Shoots Sheet"],
+        ["vault", "Packages & Quotations PDF Vault"],
+        ["editors_work", "Editors & Assignments"],
+        ["credentials", "Logins & Credentials"],
+      ];
+      return `<nav class="tabs">${items.map(([id, lbl]) => `<button class="tab-btn ${state.tab === id ? "active" : ""}" data-tab="${id}">${lbl}</button>`).join("")}</nav>`;
+    }
+    return "";
+  }
+
+  function renderSalaryView() {
+    const isAdminOrMgr = state.user.role !== "editor";
+    const rows = state.salaries;
+    return `
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Monthly Salary Payouts</h3>
+            <div class="muted">Per-month salary ledger &bull; Indian Rupee (₹) &bull; DD/MM/YYYY</div>
+          </div>
+          <button id="back-from-salary" class="btn btn-ghost btn-sm">&larr; Back to Dashboard</button>
+        </div>
+        ${isAdminOrMgr ? `
+          <form id="add-salary-form" style="margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid var(--border);">
+            <div class="form-grid">
+              <div class="field"><label>Editor</label>
+                <select id="sal-ed">${state.editors.map((e) => `<option value="${esc(e.id)}">${esc(e.name)} (${esc(e.id)})</option>`).join("")}</select>
+              </div>
+              <div class="field"><label>Month</label>
+                <select id="sal-m">${MONTHS.map((m, i) => `<option value="${i + 1}" ${i + 1 === 12 ? "selected" : ""}>${m}</option>`).join("")}</select>
+              </div>
+              <div class="field"><label>Year</label><input id="sal-y" type="number" value="2026"></div>
+              <div class="field"><label>Monthly Salary (₹)</label><input id="sal-amt" type="number" value="25000" required></div>
+              <div class="field"><label>Status</label><select id="sal-st"><option>Pending</option><option>Received</option></select></div>
+              <div class="field"><label>Payment Received Date</label><input id="sal-dt" type="date"></div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Add / Update Monthly Payout</button>
+          </form>
+        ` : ""}
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>#</th><th>Editor</th><th>Month / Year</th><th>Monthly Salary (₹)</th><th>Status</th><th>Payment Received Date (DD/MM/YYYY)</th>${isAdminOrMgr ? "<th>Action</th>" : ""}</tr></thead>
+            <tbody>
+              ${rows.length ? rows.map((s, idx) => {
+                const ed = state.editors.find((e) => e.id === s.editor_id);
+                return `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td><b>${esc(ed ? ed.name : s.editor_id)}</b></td>
+                    <td class="mono">${MONTHS_SHORT[(s.month_num || 1) - 1]} ${s.year_num}</td>
+                    <td>${isAdminOrMgr ? `<input class="sal-inline-amt" data-id="${s.id}" type="number" value="${s.monthly_salary}" style="width:110px;padding:5px 8px;">` : `<b>${inr(s.monthly_salary)}</b>`}</td>
+                    <td>${isAdminOrMgr ? `
+                      <select class="sal-inline-st" data-id="${s.id}" style="width:auto;padding:5px 8px;">
+                        <option ${s.status === "Pending" ? "selected" : ""}>Pending</option>
+                        <option ${s.status === "Received" ? "selected" : ""}>Received</option>
+                      </select>` : pill(s.status)}
+                    </td>
+                    <td class="mono">${isAdminOrMgr ? `<input class="sal-inline-dt" data-id="${s.id}" type="date" value="${esc(s.received_date || "")}" style="width:145px;padding:5px 8px;">` : formatINDate(s.received_date)}</td>
+                    ${isAdminOrMgr ? `<td><button class="btn btn-danger btn-sm del-sal-btn" data-id="${s.id}">Delete</button></td>` : ""}
+                  </tr>
+                `;
+              }).join("") : `<tr><td colspan="7" class="muted">No salary entries found.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderEditorWorkspace() {
+    const isAdminOrMgr = state.user.role !== "editor";
+    const activeEd = isAdminOrMgr ? state.filters.selectedEditorId : state.user.id;
+    const scopedTasks = state.tasks.filter((t) => activeEd === "All" || t.editor_id === activeEd);
+
+    const assignedToDo = scopedTasks.filter((t) => ["Assigned", "Editing Now", "In Review"].includes(t.status)).length;
+    const totalEdited = scopedTasks.filter((t) => ["Completed", "Delivered"].includes(t.status)).length;
+    const thisMonthCount = scopedTasks.filter((t) => String(t.work_date).startsWith("2026-12")).length;
+    const lastMonthCount = scopedTasks.filter((t) => String(t.work_date).startsWith("2026-11")).length;
+
+    const activeCards = scopedTasks.filter((t) => ["Assigned", "Editing Now", "In Review"].includes(t.status));
+    const logRows = scopedTasks.filter((t) => {
+      const m = Number(String(t.work_date).slice(5, 7));
+      const y = String(t.work_date).slice(0, 4);
+      if (state.filters.editMonth !== "All" && m !== Number(state.filters.editMonth)) return false;
+      if (state.filters.editYear !== "All" && y !== state.filters.editYear) return false;
+      if (state.filters.editStatus !== "All" && t.status !== state.filters.editStatus) return false;
+      if (state.filters.editQuery && !`${t.client_name} ${t.work_title} ${t.notes}`.toLowerCase().includes(state.filters.editQuery.toLowerCase())) return false;
+      return true;
+    });
+
+    return `
+      ${isAdminOrMgr ? `
+        <div class="profiles-bar">
+          <span class="mono muted" style="font-size:11px;font-weight:700;">EDITOR PROFILES:</span>
+          <button class="profile-chip ${activeEd === "All" ? "active" : ""}" data-ed-chip="All">All Editors</button>
+          ${state.editors.map((e) => `<button class="profile-chip ${activeEd === e.id ? "active" : ""}" data-ed-chip="${esc(e.id)}">${esc(e.name)} (${esc(e.id)})</button>`).join("")}
+        </div>
+      ` : ""}
+
+      <div class="kpis">
+        <div class="kpi-card"><small>Assigned To Do</small><b style="color:var(--accent);">${assignedToDo}</b></div>
+        <div class="kpi-card"><small>Total Edited So Far</small><b style="color:var(--ok);">${totalEdited}</b></div>
+        <div class="kpi-card"><small>This Month (Dec)</small><b>${thisMonthCount}</b></div>
+        <div class="kpi-card"><small>Last Month (Nov)</small><b>${lastMonthCount}</b></div>
+      </div>
+
+      ${isAdminOrMgr ? `
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>Assign Video Edit</h3></div>
+            <form id="assign-edit-form">
+              <div class="form-grid">
+                <div class="field"><label>Editor</label>
+                  <select id="ae-ed">${state.editors.map((e) => `<option value="${esc(e.id)}" ${activeEd === e.id ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>
+                </div>
+                <div class="field"><label>Client Name</label><input id="ae-client" placeholder="e.g. Zoya Atelier" required></div>
+                <div class="field"><label>Work / Video Name</label><input id="ae-work" placeholder="e.g. Launch Reel 9:16" required></div>
+                <div class="field"><label>Date</label><input id="ae-date" type="date" value="2026-12-27"></div>
+              </div>
+              <div class="field"><label>Notes / Instructions</label><input id="ae-notes" placeholder="LUT, music beat, aspect ratio..."></div>
+              <button type="submit" class="btn btn-primary btn-sm">Assign Edit &amp; Sync</button>
+            </form>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Create Video Editor Login</h3></div>
+            <form id="quick-editor-form">
+              <div class="form-grid">
+                <div class="field"><label>Editor Name</label><input id="qe-name" placeholder="e.g. Kabir Sharma" required></div>
+                <div class="field"><label>Specialty</label><input id="qe-spec" placeholder="Reels & Color"></div>
+                <div class="field"><label>Password (auto if blank)</label><input id="qe-pass" placeholder="Auto-generated if blank"></div>
+              </div>
+              <button type="submit" class="btn btn-dark btn-sm">Create Editor ID</button>
+              <div id="qe-out" class="muted" style="margin-top:8px;"></div>
+            </form>
+          </div>
+        </div>
+      ` : ""}
+
+      <div class="card">
+        <div class="card-head"><h3>Section 1 — Assigned Video Edits (To Do &amp; Active)</h3></div>
+        <div class="task-list">
+          ${activeCards.length ? activeCards.map((t) => {
+            const ed = state.editors.find((e) => e.id === t.editor_id);
+            return `
+              <div class="task-item">
+                <div class="task-top">
+                  <div>
+                    <div style="font-weight:700;font-size:15px;">${esc(t.work_title)}</div>
+                    <div class="muted">${esc(t.client_name)} &bull; ${isAdminOrMgr ? `Editor: <b>${esc(ed ? ed.name : t.editor_id)}</b> &bull; ` : ""}Date: ${formatINDate(t.work_date)}</div>
+                  </div>
+                  ${pill(t.status)}
+                </div>
+                ${t.notes ? `<div class="muted">${esc(t.notes)}</div>` : ""}
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button class="btn btn-sm ${t.status === "Editing Now" ? "btn-dark" : "btn-ghost"} wf-btn" data-id="${t.id}" data-st="Editing Now">Start Editing</button>
+                  <button class="btn btn-sm ${t.status === "In Review" ? "btn-dark" : "btn-ghost"} wf-btn" data-id="${t.id}" data-st="In Review">Send to Review</button>
+                  <button class="btn btn-sm btn-primary wf-btn" data-id="${t.id}" data-st="Completed">Mark Completed</button>
+                  ${isAdminOrMgr ? `<button class="btn btn-sm btn-dark wf-btn" data-id="${t.id}" data-st="Delivered">Mark Delivered</button>` : ""}
+                </div>
+              </div>
+            `;
+          }).join("") : `<div class="muted">All assigned edits are completed!</div>`}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Section 2 — All Edits &amp; Completed Work Log</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="f-ed-q" placeholder="Search..." value="${esc(state.filters.editQuery)}" style="width:150px;">
+            <select id="f-ed-m" style="width:auto;"><option value="All">All Months</option>${MONTHS_SHORT.map((m, i) => `<option value="${i + 1}" ${Number(state.filters.editMonth) === i + 1 ? "selected" : ""}>${m}</option>`).join("")}</select>
+            <select id="f-ed-y" style="width:auto;"><option value="All">All Years</option><option ${state.filters.editYear === "2026" ? "selected" : ""}>2026</option><option ${state.filters.editYear === "2025" ? "selected" : ""}>2025</option></select>
+            <select id="f-ed-s" style="width:auto;"><option value="All">All Statuses</option>${["Assigned", "Editing Now", "In Review", "Completed", "Delivered"].map((s) => `<option ${state.filters.editStatus === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+            <button id="export-edits-csv" class="btn btn-dark btn-sm">Export CSV</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>#</th>${isAdminOrMgr ? "<th>Editor</th>" : ""}<th>Client Name</th><th>Work / Video Name</th><th>Date (DD/MM/YYYY)</th><th>Edit Status</th><th>Notes / Instructions</th><th>Action</th></tr></thead>
+            <tbody>
+              ${logRows.map((t, i) => {
+                const ed = state.editors.find((e) => e.id === t.editor_id);
+                return `
+                  <tr>
+                    <td>${i + 1}</td>
+                    ${isAdminOrMgr ? `<td><b>${esc(ed ? ed.name : t.editor_id)}</b></td>` : ""}
+                    <td>${esc(t.client_name)}</td>
+                    <td><b>${esc(t.work_title)}</b></td>
+                    <td class="mono">${formatINDate(t.work_date)}</td>
+                    <td>${pill(t.status)}</td>
+                    <td>${esc(t.notes)}</td>
+                    <td>
+                      ${isAdminOrMgr ? `<button class="btn btn-danger btn-sm del-edit-btn" data-id="${t.id}">Delete</button>` : `<button class="btn btn-ghost btn-sm wf-btn" data-id="${t.id}" data-st="Completed">Complete</button>`}
+                    </td>
+                  </tr>
+                `;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function rowCollected(c) {
+    const fee = Number(c.fee || 0);
+    const adv = Number(c.advance || 0);
+    return c.payment_status === "Paid" ? fee : Math.min(fee, adv);
+  }
+
+  function rowPending(c) {
+    const fee = Number(c.fee || 0);
+    const adv = Number(c.advance || 0);
+    return c.payment_status === "Paid" ? 0 : Math.max(0, fee - adv);
+  }
+
+  function renderClientSheet() {
+    const years = [...new Set(["2026", "2027", ...state.clients.map((c) => String(c.shoot_year))])].sort();
+    const rows = state.clients.filter((c) => {
+      if (state.filters.clientMonth !== "All" && c.shoot_month !== Number(state.filters.clientMonth)) return false;
+      if (state.filters.clientYear !== "All" && String(c.shoot_year) !== state.filters.clientYear) return false;
+      if (state.filters.clientPay !== "All" && c.payment_status !== state.filters.clientPay) return false;
+      if (state.filters.clientQuery && !`${c.client_name} ${c.project_shoot} ${c.location} ${c.deliverables} ${c.notes}`.toLowerCase().includes(state.filters.clientQuery.toLowerCase())) return false;
+      return true;
+    });
+
+    const totalBilling = rows.reduce((s, c) => s + Number(c.fee || 0), 0);
+    const totalCollected = rows.reduce((s, c) => s + rowCollected(c), 0);
+    const totalPending = rows.reduce((s, c) => s + rowPending(c), 0);
+    const delivered = rows.filter((c) => c.shoot_status === "Delivered").length;
+
+    const statsFor = (my) => {
+      const [m, y] = my.split("-").map(Number);
+      const list = state.clients.filter((c) => c.shoot_month === m && c.shoot_year === y);
+      return {
+        billing: list.reduce((s, c) => s + Number(c.fee || 0), 0),
+        collected: list.reduce((s, c) => s + rowCollected(c), 0),
+        pending: list.reduce((s, c) => s + rowPending(c), 0),
+      };
+    };
+    const labelFor = (my) => {
+      const [m, y] = my.split("-").map(Number);
+      return `${MONTHS[(m || 1) - 1]} ${y}`;
+    };
+    const stA = statsFor(state.filters.cmpA);
+    const stB = statsFor(state.filters.cmpB);
+    const lblA = labelFor(state.filters.cmpA);
+    const lblB = labelFor(state.filters.cmpB);
+
+    const yearSummary = years.map((y) => {
+      const yrRows = state.clients.filter((c) => String(c.shoot_year) === y);
+      const yrBill = yrRows.reduce((s, c) => s + Number(c.fee || 0), 0);
+      return { y, count: yrRows.length, bill: yrBill };
+    });
+
+    return `
+      <div class="kpis">
+        <div class="kpi-card"><small>Shoots Count (${state.filters.clientYear === "All" ? "All Time" : state.filters.clientYear})</small><b>${rows.length}</b></div>
+        <div class="kpi-card"><small>Total Billing</small><b>${inr(totalBilling)}</b></div>
+        <div class="kpi-card"><small>Advance / Collected</small><b style="color:var(--ok);">${inr(totalCollected)}</b></div>
+        <div class="kpi-card"><small>Pending Balance</small><b style="color:var(--accent);">${inr(totalPending)}</b></div>
+        <div class="kpi-card"><small>Delivered</small><b>${delivered} / ${rows.length}</b></div>
+      </div>
+
+      <div class="profiles-bar no-print">
+        <span class="mono muted" style="font-size:11px;font-weight:700;">YEAR SEGREGATION:</span>
+        <button class="profile-chip ${state.filters.clientYear === "All" ? "active" : ""}" data-cyear="All">All Years (${state.clients.length} &bull; ${inr(state.clients.reduce((s, c) => s + Number(c.fee || 0), 0))})</button>
+        ${yearSummary.map((ys) => `<button class="profile-chip ${state.filters.clientYear === ys.y ? "active" : ""}" data-cyear="${ys.y}">${ys.y} (${ys.count} shoots &bull; ${inr(ys.bill)})</button>`).join("")}
+      </div>
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>2-Month Income Comparison Calculator</h3>
+          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+        </div>
+        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
+          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stA.billing)}</b><div class="muted">${inr(stA.collected)} coll &bull; ${inr(stA.pending)} pend</div></div>
+          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stB.billing)}</b><div class="muted">${inr(stB.collected)} coll &bull; ${inr(stB.pending)} pend</div></div>
+          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${inr(stA.billing + stB.billing)}</b><div class="muted">${inr(stA.collected + stB.collected)} coll &bull; ${inr(stA.pending + stB.pending)} pend</div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Client &amp; Shoots Control Panel</h3>
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="fc-q" placeholder="Search client, project, location..." value="${esc(state.filters.clientQuery)}" style="width:200px;">
+            <select id="fc-y" style="width:auto;"><option value="All" ${state.filters.clientYear === "All" ? "selected" : ""}>All Years</option>${years.map((y) => `<option ${state.filters.clientYear === y ? "selected" : ""}>${y}</option>`).join("")}</select>
+            <select id="fc-p" style="width:auto;"><option value="All">All Payments</option><option ${state.filters.clientPay === "Paid" ? "selected" : ""}>Paid</option><option ${state.filters.clientPay === "Advance" ? "selected" : ""}>Advance</option><option ${state.filters.clientPay === "Pending" ? "selected" : ""}>Pending</option></select>
+            <button id="add-shoot-btn" class="btn btn-primary btn-sm">+ Add Shoot</button>
+            <button id="export-clients-csv" class="btn btn-dark btn-sm">Export CSV</button>
+            <button id="print-clients-btn" class="btn btn-ghost btn-sm">Print Report</button>
+          </div>
+        </div>
+        <div class="tabs no-print" style="margin-bottom:14px;">
+          <button class="tab-btn ${state.filters.clientMonth === "All" ? "active" : ""}" data-cmonth="All">All</button>
+          ${MONTHS_SHORT.map((m, i) => `<button class="tab-btn ${Number(state.filters.clientMonth) === i + 1 ? "active" : ""}" data-cmonth="${i + 1}">${m}</button>`).join("")}
+        </div>
+        ${state.filters.copyTargetId ? `
+          <div class="card no-print" style="background:#FFFBEB;border:1px solid #F59E0B;padding:14px;margin-bottom:14px;">
+            <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
+              <b>Copy Client to Target Month &amp; Year:</b>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <select id="copy-tgt-m" style="width:auto;">${MONTHS.map((m, i) => `<option value="${i + 1}">${m}</option>`).join("")}</select>
+                <select id="copy-tgt-y" style="width:auto;">${years.map((y) => `<option>${y}</option>`).join("")}</select>
+                <button id="confirm-paste-btn" class="btn btn-primary btn-sm">Paste Client</button>
+                <button id="cancel-paste-btn" class="btn btn-ghost btn-sm">Cancel</button>
+              </div>
+            </div>
+          </div>
+        ` : ""}
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>#</th><th>Month / Year</th><th>Client Name</th><th>Project / Shoot</th><th>Shoot Date</th><th>Booking Date</th><th>Location</th><th>Deliverables</th><th>Fee (₹)</th><th>Advance (₹)</th><th>Pending (₹)</th><th>Payment Status</th><th>Work Status</th><th>Client Bill PDF</th><th>Notes</th><th class="no-print">Actions</th></tr></thead>
+            <tbody>
+              ${rows.map((c, idx) => `
+                <tr>
+                  <td>${idx + 1}</td>
+                  <td style="white-space:nowrap;">
+                    <select class="c-inl" data-id="${c.id}" data-f="shoot_month" style="width:auto;padding:4px 6px;font-size:11.5px;">${MONTHS_SHORT.map((m, i) => `<option value="${i + 1}" ${c.shoot_month === i + 1 ? "selected" : ""}>${m}</option>`).join("")}</select>
+                    <input class="c-inl mono" data-id="${c.id}" data-f="shoot_year" type="number" value="${c.shoot_year}" style="width:64px;padding:4px 6px;font-size:11.5px;">
+                  </td>
+                  <td><input class="c-inl" data-id="${c.id}" data-f="client_name" value="${esc(c.client_name)}" style="min-width:140px;padding:5px 7px;"></td>
+                  <td><input class="c-inl" data-id="${c.id}" data-f="project_shoot" value="${esc(c.project_shoot)}" style="min-width:130px;padding:5px 7px;"></td>
+                  <td><input class="c-inl mono" data-id="${c.id}" data-f="shoot_date" type="date" value="${esc(c.shoot_date || "")}" style="width:130px;padding:4px 6px;"></td>
+                  <td><input class="c-inl mono" data-id="${c.id}" data-f="booking_date" type="date" value="${esc(c.booking_date || "")}" style="width:130px;padding:4px 6px;"></td>
+                  <td><input class="c-inl" data-id="${c.id}" data-f="location" value="${esc(c.location)}" style="min-width:110px;padding:5px 7px;"></td>
+                  <td><input class="c-inl" data-id="${c.id}" data-f="deliverables" value="${esc(c.deliverables)}" style="min-width:120px;padding:5px 7px;"></td>
+                  <td><input class="c-inl" data-id="${c.id}" data-f="fee" type="number" value="${c.fee}" style="width:85px;padding:5px 7px;"></td>
+                  <td><input class="c-inl" data-id="${c.id}" data-f="advance" type="number" value="${c.advance}" style="width:85px;padding:5px 7px;"></td>
+                  <td><b>${inr(rowPending(c))}</b></td>
+                  <td>
+                    <select class="c-inl pill ${c.payment_status === "Paid" ? "pill-paid" : c.payment_status === "Advance" ? "pill-advance" : "pill-pending"}" data-id="${c.id}" data-f="payment_status" style="width:auto;padding:5px 8px;">
+                      ${["Paid", "Advance", "Pending"].map((s) => `<option ${c.payment_status === s ? "selected" : ""}>${s}</option>`).join("")}
+                    </select>
+                  </td>
+                  <td>
+                    <select class="c-inl" data-id="${c.id}" data-f="shoot_status" style="width:auto;padding:5px 8px;">
+                      ${["Scheduled", "Shot Done", "In Edit", "Delivered"].map((s) => `<option ${c.shoot_status === s ? "selected" : ""}>${s}</option>`).join("")}
+                    </select>
+                  </td>
+                  <td>
+                    ${c.bill_pdf_stored ? `<a class="btn btn-dark btn-sm" href="/api/clients/${c.id}/bill?token=${encodeURIComponent(state.token)}" target="_blank">View PDF</a>` : ""}
+                    <label class="btn btn-ghost btn-sm no-print" style="cursor:pointer;">Attach<input type="file" accept="application/pdf,.pdf" class="bill-upload-inp hidden" data-id="${c.id}"></label>
+                  </td>
+                  <td><input class="c-inl" data-id="${c.id}" data-f="notes" value="${esc(c.notes)}" style="min-width:120px;padding:5px 7px;"></td>
+                  <td class="no-print" style="white-space:nowrap;">
+                    <button class="btn btn-ghost btn-sm copy-next-btn" data-id="${c.id}">Copy</button>
+                    <button class="btn btn-danger btn-sm del-client-btn" data-id="${c.id}">Del</button>
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderVault() {
+    const items = state.vault.filter((v) => {
+      if (state.filters.vaultCat !== "All Packages" && v.category !== state.filters.vaultCat) return false;
+      if (state.filters.vaultQuery && !`${v.title} ${v.filename} ${v.category}`.toLowerCase().includes(state.filters.vaultQuery.toLowerCase())) return false;
+      return true;
+    });
+    return `
+      <div class="card">
+        <div class="card-head"><h3>Upload Package / Quotation PDF</h3></div>
+        <form id="vault-upload-form">
+          <div class="form-grid">
+            <div class="field"><label>Title</label><input id="v-title" placeholder="e.g. Gold Monthly Retainer 2027" required></div>
+            <div class="field"><label>Category</label><select id="v-cat">${VAULT_CATS.slice(1).map((c) => `<option>${c}</option>`).join("")}</select></div>
+            <div class="field"><label>PDF File</label><input id="v-file" type="file" accept="application/pdf,.pdf" required></div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Upload to PDF Vault</button>
+        </form>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h3>Packages &amp; Quotations PDF Vault (${items.length})</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="fv-q" placeholder="Search PDFs..." value="${esc(state.filters.vaultQuery)}" style="width:180px;">
+            <select id="fv-cat" style="width:auto;">${VAULT_CATS.map((c) => `<option ${state.filters.vaultCat === c ? "selected" : ""}>${c}</option>`).join("")}</select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Title</th><th>Category</th><th>Filename</th><th>Size</th><th>Date</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${items.length ? items.map((v) => `
+                <tr>
+                  <td><b>${esc(v.title)}</b></td>
+                  <td><span class="pill pill-editing">${esc(v.category)}</span></td>
+                  <td class="mono">${esc(v.filename)}</td>
+                  <td class="mono">${(Number(v.size_bytes) / 1024).toFixed(1)} KB</td>
+                  <td class="mono">${formatINDate(v.created_at)}</td>
+                  <td>
+                    <a class="btn btn-dark btn-sm" href="/api/vault/${v.id}/download?token=${encodeURIComponent(state.token)}" target="_blank">Download / View</a>
+                    <button class="btn btn-danger btn-sm del-vault-btn" data-id="${v.id}">Delete</button>
+                  </td>
+                </tr>
+              `).join("") : `<tr><td colspan="6" class="muted">No PDFs in this category yet.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderCredentials() {
+    return `
+      <div class="card">
+        <div class="card-head"><h3>Issue Editor or Admin Manager Login</h3></div>
+        <form id="cred-form">
+          <div class="form-grid">
+            <div class="field"><label>Full Name</label><input id="cr-name" required></div>
+            <div class="field"><label>Role</label><select id="cr-role"><option value="editor">Video Editor</option><option value="admin_manager">Admin Manager</option></select></div>
+            <div class="field"><label>Specialty / Title</label><input id="cr-spec"></div>
+            <div class="field"><label>Password (auto if blank)</label><input id="cr-pass"></div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Issue Credentials</button>
+          <div id="cr-out" class="muted" style="margin-top:8px;"></div>
+        </form>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>All Studio Accounts</h3></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>ID</th><th>Name</th><th>Role</th><th>Specialty</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${state.users.map((u) => `
+                <tr>
+                  <td class="mono">${esc(u.id)}</td>
+                  <td><b>${esc(u.name)}</b></td>
+                  <td><span class="role-badge ${esc(u.role)}">${esc(u.role)}</span></td>
+                  <td>${esc(u.specialty)}</td>
+                  <td>${u.active ? pill("Received").replace("Received", "Active") : pill("Pending").replace("Pending", "Suspended")}</td>
+                  <td>
+                    ${u.id !== state.user.id ? `<button class="btn btn-danger btn-sm del-cred-btn" data-id="${esc(u.id)}">Remove</button>` : `<span class="muted">You</span>`}
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDrawer() {
+    if (!state.drawer) return "";
+    if (state.drawer === "alerts") {
+      return `
+        <div class="drawer-backdrop" id="drawer-bg">
+          <div class="drawer-panel">
+            <div class="card-head">
+              <h3>Editor Completion Alerts</h3>
+              <button class="btn btn-ghost btn-sm" id="close-drawer">Close</button>
+            </div>
+            <button id="mark-all-read-btn" class="btn btn-dark btn-sm">Mark All Read</button>
+            ${state.alerts.length ? state.alerts.map((a) => `
+              <div class="alert-item ${a.is_read ? "" : "unread"}">
+                <div style="font-weight:600;">${esc(a.message)}</div>
+                <div class="mono muted" style="font-size:11px;margin-top:4px;">${formatINDate(a.created_at)}</div>
+              </div>
+            `).join("") : `<div class="muted">No alerts yet.</div>`}
+          </div>
+        </div>
+      `;
+    }
+    if (state.drawer === "focus_ai") {
+      return `
+        <div class="drawer-backdrop" id="drawer-bg">
+          <div class="drawer-panel">
+            <div class="card-head">
+              <h3>Focus AI Assistant</h3>
+              <button class="btn btn-ghost btn-sm" id="close-drawer">Close</button>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <select id="ai-lang" style="width:auto;">
+                <option value="en-IN" ${state.aiLang === "en-IN" ? "selected" : ""}>EN-IN (English India)</option>
+                <option value="hi-IN" ${state.aiLang === "hi-IN" ? "selected" : ""}>HI-IN (Hindi)</option>
+              </select>
+              <button id="ai-mic-btn" class="btn btn-primary btn-sm">Speak-to-Work</button>
+            </div>
+            <div style="flex:1;overflow-y:auto;display:grid;gap:8px;">
+              ${state.aiLog.map((m) => `<div class="alert-item" style="background:${m.role === "user" ? "#141210" : "#fff"};color:${m.role === "user" ? "#fff" : "#141210"};">${esc(m.text)}</div>`).join("")}
+            </div>
+            <form id="ai-cmd-form" style="display:flex;gap:8px;">
+              <input id="ai-cmd-inp" placeholder="Type command (e.g. Add client...)" required>
+              <button type="submit" class="btn btn-dark btn-sm">Run</button>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+    if (state.drawer === "backup") {
+      return `
+        <div class="drawer-backdrop" id="drawer-bg">
+          <div class="drawer-panel">
+            <div class="card-head">
+              <h3>JSON Backup &amp; Restore</h3>
+              <button class="btn btn-ghost btn-sm" id="close-drawer">Close</button>
+            </div>
+            <button id="download-backup-btn" class="btn btn-primary">Download JSON Backup</button>
+            <div class="field" style="margin-top:14px;">
+              <label>Restore from JSON Backup File</label>
+              <input id="restore-json-inp" type="file" accept="application/json,.json">
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    return "";
+  }
+
+  async function runFocusAI(cmd) {
+    state.aiLog.push({ role: "user", text: cmd });
+    const lower = cmd.toLowerCase();
+    try {
+      if (lower.startsWith("open vault")) {
+        const cat = VAULT_CATS.find((c) => lower.includes(c.toLowerCase())) || "All Packages";
+        state.tab = "vault"; state.showSalary = false; state.filters.vaultCat = cat;
+        state.aiLog.push({ role: "ai", text: `Opened Packages & Quotations PDF Vault (${cat}).` });
+      } else if (lower.includes("open client")) {
+        state.tab = "clients"; state.showSalary = false;
+        state.aiLog.push({ role: "ai", text: "Opened Client & Shoots Sheet." });
+      } else if (lower.startsWith("add client")) {
+        const feeM = cmd.match(/fee\s+(\d+)/i);
+        const dateM = cmd.match(/(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4})/);
+        const namePart = cmd.replace(/add client/i, "").replace(/fee\s+\d+/i, "").replace(/shoot\s+\S+/i, "").trim() || "New Client";
+        const iso = dateM ? parseINDateToISO(dateM[1]) : "2026-12-27";
+        const m = Number(iso.slice(5, 7)) || 12;
+        const y = Number(iso.slice(0, 4)) || 2026;
+        const res = await api("/api/clients", {
+          method: "POST",
+          body: { client_name: namePart, fee: feeM ? Number(feeM[1]) : 0, shoot_date: iso, shoot_month: m, shoot_year: y, payment_status: "Pending", shoot_status: "Scheduled" },
+        });
+        state.clients.unshift(res.client);
+        state.aiLog.push({ role: "ai", text: `Added client '${res.client.client_name}' (${inr(res.client.fee)}) on ${formatINDate(iso)}.` });
+      } else if (lower.startsWith("assign edit")) {
+        const m = cmd.match(/assign edit\s+(.+?)\s+to\s+([A-Za-z0-9\-]+)(?:\s+for\s+(.+))?$/i);
+        if (!m) throw new Error("Format: Assign edit <Title> to <Editor Name/ID> for <Client>");
+        const work = m[1].trim();
+        const edQuery = m[2].trim().toLowerCase();
+        const client = (m[3] || "Studio Project").trim();
+        const ed = state.editors.find((e) => e.id.toLowerCase() === edQuery || e.name.toLowerCase().includes(edQuery));
+        if (!ed) throw new Error(`Editor '${m[2]}' not found.`);
+        const res = await api("/api/tasks", { method: "POST", body: { editor_id: ed.id, work_title: work, client_name: client, work_date: "2026-12-27" } });
+        state.tasks.unshift(res.task);
+        state.aiLog.push({ role: "ai", text: `Assigned '${work}' to ${ed.name}.` });
+      } else if (lower.startsWith("create editor")) {
+        const name = cmd.replace(/create editor/i, "").trim();
+        const res = await api("/api/editors", { method: "POST", body: { name } });
+        state.editors.push(res.editor);
+        state.aiLog.push({ role: "ai", text: `Created Editor ${res.editor.id} (${res.editor.name}) with password: ${res.issued_passcode}` });
+      } else {
+        state.aiLog.push({ role: "ai", text: "Try: 'Add client Aura Studio fee 50000 shoot 30/12/2026', 'Assign edit Reel Cut to Rohan for Aura', 'Create editor Neha Verma', or 'Open vault Wedding'." });
+      }
+    } catch (err) {
+      state.aiLog.push({ role: "ai", text: `Error: ${err.message}` });
+    }
+    render();
+  }
+
+  function render() {
+    if (!state.token || !state.user) { renderLogin(); return; }
+    let body = "";
+    if (state.showSalary) body = renderSalaryView();
+    else if (state.user.role === "editor" || state.tab === "editors_work") body = renderEditorWorkspace();
+    else if (state.tab === "clients" && state.user.role === "main_admin") body = renderClientSheet();
+    else if (state.tab === "vault" && state.user.role === "main_admin") body = renderVault();
+    else if (state.tab === "credentials" && state.user.role === "main_admin") body = renderCredentials();
+
+    appEl.innerHTML = `<div class="app-shell">${renderTopBar()}${renderMainTabs()}${body}</div>${renderDrawer()}`;
+    bindEvents();
+  }
+
+  function bindEvents() {
+    const el = (id) => document.getElementById(id);
+    if (el("logout-btn")) el("logout-btn").onclick = () => logout(false);
+    if (el("toggle-salary-btn")) el("toggle-salary-btn").onclick = () => { state.showSalary = !state.showSalary; render(); };
+    if (el("back-from-salary")) el("back-from-salary").onclick = () => { state.showSalary = false; render(); };
+    if (el("open-alerts-btn")) el("open-alerts-btn").onclick = () => { state.drawer = "alerts"; render(); };
+    if (el("open-ai-btn")) el("open-ai-btn").onclick = () => { state.drawer = "focus_ai"; render(); };
+    if (el("open-backup-btn")) el("open-backup-btn").onclick = () => { state.drawer = "backup"; render(); };
+    if (el("close-drawer")) el("close-drawer").onclick = () => { state.drawer = null; render(); };
+    if (el("drawer-bg")) el("drawer-bg").onclick = (e) => { if (e.target.id === "drawer-bg") { state.drawer = null; render(); } };
+
+    if (el("install-pwa-btn") && state.deferredPrompt) {
+      el("install-pwa-btn").onclick = async () => { state.deferredPrompt.prompt(); await state.deferredPrompt.userChoice; state.deferredPrompt = null; render(); };
+    }
+
+    document.querySelectorAll("[data-tab]").forEach((b) => { b.onclick = () => { state.tab = b.dataset.tab; render(); }; });
+    document.querySelectorAll("[data-ed-chip]").forEach((b) => { b.onclick = () => { state.filters.selectedEditorId = b.dataset.edChip; render(); }; });
+
+    document.querySelectorAll(".wf-btn").forEach((b) => {
+      b.onclick = async () => {
+        const res = await api(`/api/tasks/${b.dataset.id}/status`, { method: "PATCH", body: { status: b.dataset.st } });
+        const i = state.tasks.findIndex((t) => t.id === res.task.id);
+        if (i >= 0) state.tasks[i] = res.task;
+        showToast(`Status updated to ${b.dataset.st}`);
+        render();
+      };
+    });
+
+    if (el("assign-edit-form")) {
+      el("assign-edit-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const res = await api("/api/tasks", {
+          method: "POST",
+          body: { editor_id: el("ae-ed").value, client_name: el("ae-client").value, work_title: el("ae-work").value, work_date: el("ae-date").value, notes: el("ae-notes").value },
+        });
+        if (!state.tasks.some((t) => t.id === res.task.id)) state.tasks.unshift(res.task);
+        showToast("Video edit assigned & synced");
+        render();
+      };
+    }
+
+    if (el("quick-editor-form")) {
+      el("quick-editor-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const res = await api("/api/editors", { method: "POST", body: { name: el("qe-name").value, specialty: el("qe-spec").value, passcode: el("qe-pass").value } });
+        state.editors.push(res.editor);
+        showToast(`Created ${res.editor.id} (Password: ${res.issued_passcode})`);
+        render();
+        if (el("qe-out")) el("qe-out").innerHTML = `Created: <b>${esc(res.editor.id)}</b> / Password: <b>${esc(res.issued_passcode)}</b>`;
+      };
+    }
+
+    document.querySelectorAll(".del-edit-btn").forEach((b) => {
+      b.onclick = async () => { await api(`/api/tasks/${b.dataset.id}`, { method: "DELETE" }); state.tasks = state.tasks.filter((t) => t.id !== Number(b.dataset.id)); render(); };
+    });
+
+    if (el("f-ed-q")) el("f-ed-q").oninput = (e) => { state.filters.editQuery = e.target.value; render(); };
+    if (el("f-ed-m")) el("f-ed-m").onchange = (e) => { state.filters.editMonth = e.target.value; render(); };
+    if (el("f-ed-y")) el("f-ed-y").onchange = (e) => { state.filters.editYear = e.target.value; render(); };
+    if (el("f-ed-s")) el("f-ed-s").onchange = (e) => { state.filters.editStatus = e.target.value; render(); };
+
+    if (el("export-edits-csv")) {
+      el("export-edits-csv").onclick = () => {
+        const lines = ["Editor,Client,Work,Date,Status,Notes"].concat(
+          state.tasks.map((t) => [t.editor_id, t.client_name, t.work_title, formatINDate(t.work_date), t.status, t.notes].map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","))
+        );
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+        a.download = "focus-cinema-edits.csv";
+        a.click();
+      };
+    }
+
+    // Salary inline & form
+    if (el("add-salary-form")) {
+      el("add-salary-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const res = await api("/api/salaries", {
+          method: "POST",
+          body: { editor_id: el("sal-ed").value, month_num: Number(el("sal-m").value), year_num: Number(el("sal-y").value), monthly_salary: Number(el("sal-amt").value), status: el("sal-st").value, received_date: el("sal-dt").value },
+        });
+        const i = state.salaries.findIndex((s) => s.id === res.salary.id);
+        if (i >= 0) state.salaries[i] = res.salary; else state.salaries.unshift(res.salary);
+        showToast("Salary payout saved");
+        render();
+      };
+    }
+    document.querySelectorAll(".sal-inline-amt").forEach((inp) => {
+      inp.onchange = async () => { await api(`/api/salaries/${inp.dataset.id}`, { method: "PATCH", body: { monthly_salary: Number(inp.value) } }); showToast("Salary updated"); };
+    });
+    document.querySelectorAll(".sal-inline-st").forEach((sel) => {
+      sel.onchange = async () => { await api(`/api/salaries/${sel.dataset.id}`, { method: "PATCH", body: { status: sel.value } }); showToast("Salary status updated"); };
+    });
+    document.querySelectorAll(".sal-inline-dt").forEach((inp) => {
+      inp.onchange = async () => { await api(`/api/salaries/${inp.dataset.id}`, { method: "PATCH", body: { received_date: inp.value } }); showToast("Date updated"); };
+    });
+    document.querySelectorAll(".del-sal-btn").forEach((b) => {
+      b.onclick = async () => { await api(`/api/salaries/${b.dataset.id}`, { method: "DELETE" }); state.salaries = state.salaries.filter((s) => s.id !== Number(b.dataset.id)); render(); };
+    });
+
+    // Clients
+    if (el("add-shoot-btn")) {
+      el("add-shoot-btn").onclick = async () => {
+        const m = state.filters.clientMonth === "All" ? 12 : Number(state.filters.clientMonth);
+        const y = state.filters.clientYear === "All" ? 2026 : Number(state.filters.clientYear);
+        const res = await api("/api/clients", {
+          method: "POST",
+          body: { shoot_month: m, shoot_year: y, client_name: "New Client", project_shoot: "Video Shoot", shoot_date: "2026-12-27", booking_date: "2026-12-27", location: "Mumbai", deliverables: "", fee: 0, advance: 0, payment_status: "Pending", shoot_status: "Scheduled", notes: "" },
+        });
+        state.clients.unshift(res.client);
+        showToast("Added new shoot row");
+        render();
+      };
+    }
+    document.querySelectorAll("[data-cyear]").forEach((b) => {
+      b.onclick = () => { state.filters.clientYear = b.dataset.cyear; render(); };
+    });
+    document.querySelectorAll("[data-cmonth]").forEach((b) => {
+      b.onclick = () => { state.filters.clientMonth = b.dataset.cmonth; render(); };
+    });
+    document.querySelectorAll(".c-inl").forEach((inp) => {
+      inp.onchange = async () => {
+        const id = inp.dataset.id;
+        const f = inp.dataset.f;
+        const val = ["shoot_month", "shoot_year", "fee", "advance"].includes(f) ? Number(inp.value || 0) : inp.value;
+        const res = await api(`/api/clients/${id}`, { method: "PATCH", body: { [f]: val } });
+        const i = state.clients.findIndex((c) => c.id === res.client.id);
+        if (i >= 0) state.clients[i] = res.client;
+        render();
+      };
+    });
+    if (el("cmp-a")) el("cmp-a").onchange = (e) => { state.filters.cmpA = e.target.value; render(); };
+    if (el("cmp-b")) el("cmp-b").onchange = (e) => { state.filters.cmpB = e.target.value; render(); };
+    if (el("cmp-reset")) el("cmp-reset").onclick = () => { state.filters.cmpA = "11-2026"; state.filters.cmpB = "12-2026"; render(); };
+    if (el("fc-q")) el("fc-q").oninput = (e) => { state.filters.clientQuery = e.target.value; render(); };
+    if (el("fc-y")) el("fc-y").onchange = (e) => { state.filters.clientYear = e.target.value; render(); };
+    if (el("fc-p")) el("fc-p").onchange = (e) => { state.filters.clientPay = e.target.value; render(); };
+    if (el("print-clients-btn")) el("print-clients-btn").onclick = () => window.print();
+    if (el("export-clients-csv")) {
+      el("export-clients-csv").onclick = () => {
+        const lines = ["Month,Year,Client,Project,ShootDate,BookingDate,Location,Deliverables,Fee,Advance,Pending,Payment,Status,Notes"].concat(
+          state.clients.map((c) => [MONTHS_SHORT[(c.shoot_month || 1) - 1], c.shoot_year, c.client_name, c.project_shoot, formatINDate(c.shoot_date), formatINDate(c.booking_date), c.location, c.deliverables, c.fee, c.advance, rowPending(c), c.payment_status, c.shoot_status, c.notes].map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","))
+        );
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+        a.download = "focus-cinema-clients.csv";
+        a.click();
+      };
+    }
+    document.querySelectorAll(".copy-next-btn").forEach((b) => {
+      b.onclick = () => { state.filters.copyTargetId = b.dataset.id; render(); };
+    });
+    if (el("cancel-paste-btn")) el("cancel-paste-btn").onclick = () => { state.filters.copyTargetId = null; render(); };
+    if (el("confirm-paste-btn")) {
+      el("confirm-paste-btn").onclick = async () => {
+        const res = await api(`/api/clients/${state.filters.copyTargetId}/copy-next`, {
+          method: "POST",
+          body: { shoot_month: Number(el("copy-tgt-m").value), shoot_year: Number(el("copy-tgt-y").value) },
+        });
+        state.clients.unshift(res.client);
+        state.filters.copyTargetId = null;
+        showToast("Copied client to target month");
+        render();
+      };
+    }
+    document.querySelectorAll(".del-client-btn").forEach((b) => {
+      b.onclick = async () => { await api(`/api/clients/${b.dataset.id}`, { method: "DELETE" }); state.clients = state.clients.filter((c) => c.id !== Number(b.dataset.id)); render(); };
+    });
+    document.querySelectorAll(".bill-upload-inp").forEach((inp) => {
+      inp.onchange = () => {
+        const file = inp.files[0]; if (!file) return;
+        const r = new FileReader();
+        r.onload = async () => {
+          const res = await api(`/api/clients/${inp.dataset.id}/bill`, { method: "POST", body: { filename: file.name, content_base64: r.result } });
+          const i = state.clients.findIndex((c) => c.id === res.client.id);
+          if (i >= 0) state.clients[i] = res.client;
+          showToast("Client Bill PDF attached");
+          render();
+        };
+        r.readAsDataURL(file);
+      };
+    });
+
+    // Vault
+    if (el("vault-upload-form")) {
+      el("vault-upload-form").onsubmit = (e) => {
+        e.preventDefault();
+        const file = el("v-file").files[0]; if (!file) return;
+        const r = new FileReader();
+        r.onload = async () => {
+          const res = await api("/api/vault", { method: "POST", body: { title: el("v-title").value, category: el("v-cat").value, filename: file.name, content_base64: r.result } });
+          state.vault.unshift(res.item);
+          showToast("PDF uploaded to vault");
+          render();
+        };
+        r.readAsDataURL(file);
+      };
+    }
+    if (el("fv-q")) el("fv-q").oninput = (e) => { state.filters.vaultQuery = e.target.value; render(); };
+    if (el("fv-cat")) el("fv-cat").onchange = (e) => { state.filters.vaultCat = e.target.value; render(); };
+    document.querySelectorAll(".del-vault-btn").forEach((b) => {
+      b.onclick = async () => { await api(`/api/vault/${b.dataset.id}`, { method: "DELETE" }); state.vault = state.vault.filter((v) => v.id !== Number(b.dataset.id)); render(); };
+    });
+
+    // Credentials
+    if (el("cred-form")) {
+      el("cred-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const res = await api("/api/credentials", { method: "POST", body: { name: el("cr-name").value, role: el("cr-role").value, specialty: el("cr-spec").value, passcode: el("cr-pass").value } });
+        state.users.push(res.user);
+        showToast(`Issued ${res.user.id} / ${res.issued_passcode}`);
+        render();
+        if (el("cr-out")) el("cr-out").innerHTML = `Issued: <b>${esc(res.user.id)}</b> &bull; Password: <b>${esc(res.issued_passcode)}</b>`;
+      };
+    }
+    document.querySelectorAll(".del-cred-btn").forEach((b) => {
+      b.onclick = async () => { await api(`/api/credentials/${b.dataset.id}`, { method: "DELETE" }); state.users = state.users.filter((u) => u.id !== b.dataset.id); render(); };
+    });
+
+    // Alerts drawer
+    if (el("mark-all-read-btn")) {
+      el("mark-all-read-btn").onclick = async () => { await api("/api/alerts/read", { method: "POST" }); state.alerts = state.alerts.map((a) => ({ ...a, is_read: 1 })); render(); };
+    }
+
+    // Focus AI drawer
+    if (el("ai-lang")) el("ai-lang").onchange = (e) => { state.aiLang = e.target.value; };
+    if (el("ai-cmd-form")) {
+      el("ai-cmd-form").onsubmit = (e) => { e.preventDefault(); const v = el("ai-cmd-inp").value.trim(); if (v) runFocusAI(v); };
+    }
+    if (el("ai-mic-btn")) {
+      el("ai-mic-btn").onclick = () => {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) { showToast("Web Speech API not supported in this browser"); return; }
+        const rec = new SR();
+        rec.lang = state.aiLang;
+        rec.onresult = (ev) => { const txt = ev.results[0][0].transcript; runFocusAI(txt); };
+        rec.start();
+        showToast(`Listening (${state.aiLang})...`);
+      };
+    }
+
+    // Backup & Restore drawer
+    if (el("download-backup-btn")) {
+      el("download-backup-btn").onclick = async () => {
+        const snap = await api("/api/backup");
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(snap, null, 2)], { type: "application/json" }));
+        a.download = "focus-cinema-backup.json";
+        a.click();
+      };
+    }
+    if (el("restore-json-inp")) {
+      el("restore-json-inp").onchange = (e) => {
+        const file = e.target.files[0]; if (!file) return;
+        const r = new FileReader();
+        r.onload = async () => {
+          await api("/api/restore", { method: "POST", body: JSON.parse(r.result) });
+          showToast("Backup restored! Reloading...");
+          await bootstrap();
+        };
+        r.readAsText(file);
+      };
+    }
+  }
+
+  bootstrap();
+})();
