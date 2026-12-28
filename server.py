@@ -316,6 +316,32 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        if path == "/api/folders":
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            conn = get_conn()
+            try:
+                folders = rows_to_list(conn.execute("SELECT * FROM client_folders ORDER BY id ASC").fetchall())
+                works = rows_to_list(conn.execute("SELECT * FROM folder_works ORDER BY work_date DESC, id DESC").fetchall())
+                self._send_json(200, {"folders": folders, "folder_works": works})
+            finally:
+                conn.close()
+            return
+
+        if path == "/api/leads":
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            conn = get_conn()
+            try:
+                rows = conn.execute("SELECT * FROM leads ORDER BY id ASC").fetchall()
+                tpl_row = conn.execute("SELECT value FROM app_settings WHERE key = 'lead_template'").fetchone()
+                self._send_json(200, {"leads": rows_to_list(rows), "lead_template": tpl_row["value"] if tpl_row else ""})
+            finally:
+                conn.close()
+            return
+
         if path == "/api/backup":
             user, _ = self._require_role(["main_admin"])
             if not user:
@@ -690,6 +716,127 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"salary": sal})
             return
 
+        if path == "/api/folders":
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            data = self._read_json()
+            name = (data.get("name") or "").strip()
+            if not name:
+                self._send_json(400, {"error": "Folder name is required"})
+                return
+            conn = get_conn()
+            try:
+                cur = conn.execute(
+                    "INSERT INTO client_folders (name, subtitle, created_at) VALUES (?, ?, ?)",
+                    (name, (data.get("subtitle") or "").strip(), utc_now()),
+                )
+                conn.commit()
+                row = row_to_dict(conn.execute("SELECT * FROM client_folders WHERE id = ?", (cur.lastrowid,)).fetchone())
+            finally:
+                conn.close()
+            BROKER.publish("folder_updated", {"action": "create", "folder": row}, target_roles={"main_admin"})
+            self._send_json(201, {"folder": row})
+            return
+
+        if path.startswith("/api/folders/") and path.endswith("/works"):
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            parts = path.strip("/").split("/")
+            if len(parts) != 4 or not parts[2].isdigit():
+                self._send_json(400, {"error": "Invalid folder id"})
+                return
+            fid = int(parts[2])
+            data = self._read_json()
+            title = (data.get("title") or "").strip()
+            if not title:
+                self._send_json(400, {"error": "Work title is required"})
+                return
+            now = utc_now()
+            wdate = (data.get("work_date") or now[:10]).strip()
+            wm = int(wdate[5:7]) if len(wdate) >= 7 and wdate[5:7].isdigit() else 12
+            wy = int(wdate[:4]) if len(wdate) >= 4 and wdate[:4].isdigit() else 2026
+            conn = get_conn()
+            try:
+                cur = conn.execute(
+                    """INSERT INTO folder_works (folder_id, work_date, work_month, work_year, title, deliverable, sample_url, status, notes, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        fid,
+                        wdate,
+                        wm,
+                        wy,
+                        title,
+                        (data.get("deliverable") or "").strip(),
+                        (data.get("sample_url") or "").strip(),
+                        data.get("status") or "In Progress",
+                        (data.get("notes") or "").strip(),
+                        now,
+                    ),
+                )
+                conn.commit()
+                row = row_to_dict(conn.execute("SELECT * FROM folder_works WHERE id = ?", (cur.lastrowid,)).fetchone())
+            finally:
+                conn.close()
+            BROKER.publish("folder_work_updated", {"action": "create", "work": row}, target_roles={"main_admin"})
+            self._send_json(201, {"work": row})
+            return
+
+        if path == "/api/leads":
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            data = self._read_json()
+            firm = (data.get("firm_name") or "").strip()
+            if not firm:
+                self._send_json(400, {"error": "firm_name is required"})
+                return
+            now = utc_now()
+            conn = get_conn()
+            try:
+                cur = conn.execute(
+                    """INSERT INTO leads (firm_name, contact_person, area, whatsapp, instagram, website_details, status, notes, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        firm,
+                        data.get("contact_person") or "",
+                        data.get("area") or "",
+                        data.get("whatsapp") or "",
+                        data.get("instagram") or "",
+                        data.get("website_details") or "",
+                        data.get("status") or "New Lead",
+                        data.get("notes") or "",
+                        now,
+                    ),
+                )
+                conn.commit()
+                row = row_to_dict(conn.execute("SELECT * FROM leads WHERE id = ?", (cur.lastrowid,)).fetchone())
+            finally:
+                conn.close()
+            BROKER.publish("lead_updated", {"action": "create", "lead": row}, target_roles={"main_admin"})
+            self._send_json(201, {"lead": row})
+            return
+
+        if path == "/api/leads/template":
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            data = self._read_json()
+            tpl = data.get("template") or ""
+            conn = get_conn()
+            try:
+                conn.execute(
+                    "INSERT INTO app_settings (key, value) VALUES ('lead_template', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (tpl,),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            BROKER.publish("lead_template_updated", {"template": tpl}, target_roles={"main_admin"})
+            self._send_json(200, {"lead_template": tpl})
+            return
+
         if path == "/api/restore":
             user, _ = self._require_role(["main_admin"])
             if not user:
@@ -921,6 +1068,51 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
             return
 
         # PATCH /api/clients/<id> (Main Admin only)
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "folders" and parts[2].isdigit():
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            fid = int(parts[2])
+            conn = get_conn()
+            try:
+                conn.execute("DELETE FROM client_folders WHERE id = ?", (fid,))
+                conn.commit()
+            finally:
+                conn.close()
+            BROKER.publish("folder_updated", {"action": "delete", "id": fid}, target_roles={"main_admin"})
+            self._send_json(200, {"ok": True})
+            return
+
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "folder-works" and parts[2].isdigit():
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            wid = int(parts[2])
+            conn = get_conn()
+            try:
+                conn.execute("DELETE FROM folder_works WHERE id = ?", (wid,))
+                conn.commit()
+            finally:
+                conn.close()
+            BROKER.publish("folder_work_updated", {"action": "delete", "id": wid}, target_roles={"main_admin"})
+            self._send_json(200, {"ok": True})
+            return
+
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "leads" and parts[2].isdigit():
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            lid = int(parts[2])
+            conn = get_conn()
+            try:
+                conn.execute("DELETE FROM leads WHERE id = ?", (lid,))
+                conn.commit()
+            finally:
+                conn.close()
+            BROKER.publish("lead_updated", {"action": "delete", "id": lid}, target_roles={"main_admin"})
+            self._send_json(200, {"ok": True})
+            return
+
         if len(parts) == 3 and parts[0] == "api" and parts[1] == "clients" and parts[2].isdigit():
             user, _ = self._require_role(["main_admin"])
             if not user:
@@ -962,11 +1154,129 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"client": updated})
             return
 
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "folder-works" and parts[2].isdigit():
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            wid = int(parts[2])
+            data = self._read_json()
+            conn = get_conn()
+            try:
+                row = conn.execute("SELECT * FROM folder_works WHERE id = ?", (wid,)).fetchone()
+                if not row:
+                    self._send_json(404, {"error": "Work item not found"})
+                    return
+                wdate = data.get("work_date", row["work_date"])
+                wm = int(wdate[5:7]) if len(wdate) >= 7 and wdate[5:7].isdigit() else row["work_month"]
+                wy = int(wdate[:4]) if len(wdate) >= 4 and wdate[:4].isdigit() else row["work_year"]
+                conn.execute(
+                    """UPDATE folder_works SET work_date = ?, work_month = ?, work_year = ?, title = ?, deliverable = ?, sample_url = ?, status = ?, notes = ?, updated_at = ? WHERE id = ?""",
+                    (
+                        wdate,
+                        wm,
+                        wy,
+                        data.get("title", row["title"]),
+                        data.get("deliverable", row["deliverable"]),
+                        data.get("sample_url", row["sample_url"]),
+                        data.get("status", row["status"]),
+                        data.get("notes", row["notes"]),
+                        utc_now(),
+                        wid,
+                    ),
+                )
+                conn.commit()
+                updated = row_to_dict(conn.execute("SELECT * FROM folder_works WHERE id = ?", (wid,)).fetchone())
+            finally:
+                conn.close()
+            BROKER.publish("folder_work_updated", {"action": "update", "work": updated}, target_roles={"main_admin"})
+            self._send_json(200, {"work": updated})
+            return
+
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "leads" and parts[2].isdigit():
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            lid = int(parts[2])
+            data = self._read_json()
+            conn = get_conn()
+            try:
+                row = conn.execute("SELECT * FROM leads WHERE id = ?", (lid,)).fetchone()
+                if not row:
+                    self._send_json(404, {"error": "Lead not found"})
+                    return
+                conn.execute(
+                    """UPDATE leads SET firm_name = ?, contact_person = ?, area = ?, whatsapp = ?, instagram = ?, website_details = ?, status = ?, notes = ?, updated_at = ? WHERE id = ?""",
+                    (
+                        data.get("firm_name", row["firm_name"]),
+                        data.get("contact_person", row["contact_person"]),
+                        data.get("area", row["area"]),
+                        data.get("whatsapp", row["whatsapp"]),
+                        data.get("instagram", row["instagram"]),
+                        data.get("website_details", row["website_details"]),
+                        data.get("status", row["status"]),
+                        data.get("notes", row["notes"]),
+                        utc_now(),
+                        lid,
+                    ),
+                )
+                conn.commit()
+                updated = row_to_dict(conn.execute("SELECT * FROM leads WHERE id = ?", (lid,)).fetchone())
+            finally:
+                conn.close()
+            BROKER.publish("lead_updated", {"action": "update", "lead": updated}, target_roles={"main_admin"})
+            self._send_json(200, {"lead": updated})
+            return
+
         self._send_json(404, {"error": "Endpoint not found"})
 
     def do_DELETE(self):
         parsed = urlparse(self.path)
         parts = parsed.path.strip("/").split("/")
+
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "folders" and parts[2].isdigit():
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            fid = int(parts[2])
+            conn = get_conn()
+            try:
+                conn.execute("DELETE FROM client_folders WHERE id = ?", (fid,))
+                conn.commit()
+            finally:
+                conn.close()
+            BROKER.publish("folder_updated", {"action": "delete", "id": fid}, target_roles={"main_admin"})
+            self._send_json(200, {"ok": True})
+            return
+
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "folder-works" and parts[2].isdigit():
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            wid = int(parts[2])
+            conn = get_conn()
+            try:
+                conn.execute("DELETE FROM folder_works WHERE id = ?", (wid,))
+                conn.commit()
+            finally:
+                conn.close()
+            BROKER.publish("folder_work_updated", {"action": "delete", "id": wid}, target_roles={"main_admin"})
+            self._send_json(200, {"ok": True})
+            return
+
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "leads" and parts[2].isdigit():
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            lid = int(parts[2])
+            conn = get_conn()
+            try:
+                conn.execute("DELETE FROM leads WHERE id = ?", (lid,))
+                conn.commit()
+            finally:
+                conn.close()
+            BROKER.publish("lead_updated", {"action": "delete", "id": lid}, target_roles={"main_admin"})
+            self._send_json(200, {"ok": True})
+            return
 
         if len(parts) == 3 and parts[0] == "api" and parts[1] == "clients" and parts[2].isdigit():
             user, _ = self._require_role(["main_admin"])
@@ -1106,11 +1416,21 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 payload["tasks"] = rows_to_list(conn.execute("SELECT * FROM tasks ORDER BY id DESC").fetchall())
                 payload["alerts"] = rows_to_list(conn.execute("SELECT * FROM alerts ORDER BY id DESC LIMIT 60").fetchall())
                 payload["salaries"] = rows_to_list(conn.execute("SELECT * FROM salaries ORDER BY year_num DESC, month_num DESC, editor_id").fetchall())
+                payload["leads"] = rows_to_list(conn.execute("SELECT * FROM leads ORDER BY id ASC").fetchall())
+                tpl_row = conn.execute("SELECT value FROM app_settings WHERE key = 'lead_template'").fetchone()
+                payload["lead_template"] = tpl_row["value"] if tpl_row else ""
+                payload["folders"] = rows_to_list(conn.execute("SELECT * FROM client_folders ORDER BY id ASC").fetchall())
+                payload["folder_works"] = rows_to_list(conn.execute("SELECT * FROM folder_works ORDER BY work_date DESC, id DESC").fetchall())
             elif role == "admin_manager":
                 payload["editors"] = [sanitize_user(r) for r in conn.execute("SELECT * FROM users WHERE role = 'editor' ORDER BY id").fetchall()]
                 payload["tasks"] = rows_to_list(conn.execute("SELECT * FROM tasks ORDER BY id DESC").fetchall())
                 payload["alerts"] = rows_to_list(conn.execute("SELECT * FROM alerts ORDER BY id DESC LIMIT 60").fetchall())
                 payload["salaries"] = rows_to_list(conn.execute("SELECT * FROM salaries ORDER BY year_num DESC, month_num DESC, editor_id").fetchall())
+                payload["leads"] = rows_to_list(conn.execute("SELECT * FROM leads ORDER BY id ASC").fetchall())
+                tpl_row = conn.execute("SELECT value FROM app_settings WHERE key = 'lead_template'").fetchone()
+                payload["lead_template"] = tpl_row["value"] if tpl_row else ""
+                payload["folders"] = rows_to_list(conn.execute("SELECT * FROM client_folders ORDER BY id ASC").fetchall())
+                payload["folder_works"] = rows_to_list(conn.execute("SELECT * FROM folder_works ORDER BY work_date DESC, id DESC").fetchall())
             else:
                 payload["tasks"] = rows_to_list(conn.execute("SELECT * FROM tasks WHERE editor_id = ? ORDER BY id DESC", (user["id"],)).fetchall())
                 payload["salaries"] = rows_to_list(conn.execute("SELECT * FROM salaries WHERE editor_id = ? ORDER BY year_num DESC, month_num DESC", (user["id"],)).fetchall())

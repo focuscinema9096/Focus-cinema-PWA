@@ -18,6 +18,10 @@
     syncLive: false,
     deferredPrompt: null,
     clients: [],
+    leads: [],
+    folders: [],
+    folder_works: [],
+    lead_template: "Hi {name}, Focus Cinema here! We help real estate brands in {area} with cinematic drone walkthroughs & high-converting property reels. Would love to share our portfolio & monthly packages!",
     vault: [],
     users: [],
     editors: [],
@@ -36,6 +40,11 @@
       clientYear: "All",
       clientPay: "All",
       clientQuery: "",
+      leadQuery: "",
+      leadStatus: "All",
+      selectedFolderId: null,
+      folderMonth: "All",
+      folderYear: "All",
       vaultCat: "All Packages",
       vaultQuery: "",
       cmpA: "11-2026",
@@ -112,6 +121,8 @@
       localStorage.setItem(CACHE_KEY, JSON.stringify({
         user: state.user,
         clients: state.clients,
+        leads: state.leads,
+        lead_template: state.lead_template,
         vault: state.vault,
         users: state.users,
         editors: state.editors,
@@ -192,6 +203,30 @@
         if (i >= 0) state.clients[i] = client; else state.clients.unshift(client);
       }
     });
+    onEv("lead_updated", ({ action, lead, id }) => {
+      if (action === "delete") state.leads = state.leads.filter((l) => l.id !== id);
+      else if (lead) {
+        const i = state.leads.findIndex((l) => l.id === lead.id);
+        if (i >= 0) state.leads[i] = lead; else state.leads.push(lead);
+      }
+    });
+    onEv("lead_template_updated", ({ template }) => {
+      if (typeof template === "string") state.lead_template = template;
+    });
+    onEv("folder_updated", ({ action, folder, id }) => {
+      if (action === "delete") state.folders = state.folders.filter((f) => f.id !== id);
+      else if (folder) {
+        const i = state.folders.findIndex((f) => f.id === folder.id);
+        if (i >= 0) state.folders[i] = folder; else state.folders.push(folder);
+      }
+    });
+    onEv("folder_work_updated", ({ action, work, id }) => {
+      if (action === "delete") state.folder_works = state.folder_works.filter((w) => w.id !== id);
+      else if (work) {
+        const i = state.folder_works.findIndex((w) => w.id === work.id);
+        if (i >= 0) state.folder_works[i] = work; else state.folder_works.unshift(work);
+      }
+    });
     onEv("vault_updated", ({ action, item, id }) => {
       if (action === "delete") state.vault = state.vault.filter((v) => v.id !== id);
       else if (item) state.vault.unshift(item);
@@ -220,6 +255,11 @@
       const data = await api("/api/bootstrap");
       state.user = data.user;
       state.clients = data.clients || [];
+      state.leads = data.leads || [];
+      if (data.lead_template) state.lead_template = data.lead_template;
+      state.folders = data.folders || [];
+      state.folder_works = data.folder_works || [];
+      if (state.folders.length && !state.filters.selectedFolderId) state.filters.selectedFolderId = state.folders[0].id;
       state.vault = data.vault || [];
       state.users = data.users || [];
       state.editors = data.editors || [];
@@ -380,6 +420,8 @@
     if (state.user.role === "main_admin") {
       const items = [
         ["clients", "Client & Shoots Sheet"],
+        ["folders", "Client Folders"],
+        ["leads", "Client Leads & Outreach"],
         ["vault", "Packages & Quotations PDF Vault"],
         ["editors_work", "Editors & Assignments"],
         ["credentials", "Logins & Credentials"],
@@ -777,6 +819,205 @@
     `;
   }
 
+  function buildWaUrl(lead) {
+    const digits = String(lead.whatsapp || "").replace(/\D/g, "");
+    const clean = digits.length === 10 ? `91${digits}` : digits;
+    const person = (lead.contact_person || "").trim() || (lead.firm_name || "Sir/Madam").trim();
+    const msg = String(state.lead_template || "")
+      .replace(/\{name\}/gi, person)
+      .replace(/\{firm\}/gi, lead.firm_name || "")
+      .replace(/\{area\}/gi, lead.area || "your area");
+    return clean ? `https://wa.me/${clean}?text=${encodeURIComponent(msg)}` : "#";
+  }
+
+  function renderClientFolders() {
+    const folders = state.folders;
+    const activeId = state.filters.selectedFolderId || (folders[0] && folders[0].id);
+    const activeFolder = folders.find((f) => f.id === activeId);
+    const works = state.folder_works.filter((w) => {
+      if (w.folder_id !== activeId) return false;
+      if (state.filters.folderMonth !== "All" && w.work_month !== Number(state.filters.folderMonth)) return false;
+      if (state.filters.folderYear !== "All" && String(w.work_year) !== state.filters.folderYear) return false;
+      return true;
+    });
+    const todayISO = new Date().toISOString().slice(0, 10);
+
+    return `
+      <div class="card no-print">
+        <div class="card-head">
+          <div>
+            <h3>Client Folders &amp; Work Profiles (${folders.length})</h3>
+            <div class="muted">Select a client or category folder to manage monthly work samples &amp; export client-ready sheets</div>
+          </div>
+          <form id="new-folder-form" style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="nf-name" placeholder="New folder name..." required style="width:190px;">
+            <input id="nf-sub" placeholder="Subtitle (optional)" style="width:160px;">
+            <button type="submit" class="btn btn-primary btn-sm">+ New Folder</button>
+          </form>
+        </div>
+        <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr));">
+          ${folders.map((f) => {
+            const cnt = state.folder_works.filter((w) => w.folder_id === f.id).length;
+            const isSel = f.id === activeId;
+            return `
+              <div class="folder-card" data-fid="${f.id}" style="cursor:pointer;padding:14px 16px;border-radius:16px;border:${isSel ? "2px solid var(--accent)" : "1px solid var(--border)"};background:${isSel ? "#FFF5F5" : "#fff"};">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <b style="font-size:14px;">${esc(f.name)}</b>
+                  <span class="pill ${isSel ? "pill-assigned" : "pill-editing"}">${cnt}</span>
+                </div>
+                <div class="muted" style="margin-top:4px;">${esc(f.subtitle || "Client Work Sheet")}</div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+
+      ${activeFolder ? `
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3>${esc(activeFolder.name)} — Monthly Work Sheet</h3>
+              <div class="muted">${esc(activeFolder.subtitle || "")} &bull; ${works.length} work entries</div>
+            </div>
+            <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;">
+              <select id="ff-m" style="width:auto;"><option value="All">All Months</option>${MONTHS.map((m, i) => `<option value="${i + 1}" ${Number(state.filters.folderMonth) === i + 1 ? "selected" : ""}>${m}</option>`).join("")}</select>
+              <select id="ff-y" style="width:auto;"><option value="All">All Years</option><option ${state.filters.folderYear === "2026" ? "selected" : ""}>2026</option><option ${state.filters.folderYear === "2027" ? "selected" : ""}>2027</option></select>
+              <button id="export-folder-csv" class="btn btn-dark btn-sm">Download Sheet (CSV)</button>
+              <button id="print-folder-btn" class="btn btn-ghost btn-sm">Print / PDF</button>
+            </div>
+          </div>
+
+          <form id="add-folder-work-form" class="no-print" style="margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid var(--border);">
+            <div class="form-grid">
+              <div class="field"><label>Date</label><input id="fw-date" type="date" value="${todayISO}" required></div>
+              <div class="field"><label>Work / Video Title</label><input id="fw-title" placeholder="e.g. Site Walkthrough Reel 1" required></div>
+              <div class="field"><label>Deliverable</label><input id="fw-deliv" placeholder="e.g. 4K Reel + Stills"></div>
+              <div class="field"><label>Work Sample / Drive Link</label><input id="fw-url" placeholder="https://drive.google.com/..."></div>
+              <div class="field"><label>Status</label><select id="fw-st"><option>In Progress</option><option>Pending</option><option>Completed</option><option>Delivered</option></select></div>
+              <div class="field"><label>Notes</label><input id="fw-notes" placeholder="Optional note"></div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">+ Add Work Sample</button>
+          </form>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>#</th><th>Date (DD/MM/YYYY)</th><th>Work / Video Title</th><th>Deliverable</th><th>Work Sample Link</th><th>Status</th><th>Notes</th><th class="no-print">Action</th></tr></thead>
+              <tbody>
+                ${works.length ? works.map((w, idx) => `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td><input class="fw-inl mono" data-id="${w.id}" data-f="work_date" type="date" value="${esc(w.work_date)}" style="width:130px;padding:4px 6px;"></td>
+                    <td><input class="fw-inl" data-id="${w.id}" data-f="title" value="${esc(w.title)}" style="min-width:170px;padding:5px 7px;font-weight:600;"></td>
+                    <td><input class="fw-inl" data-id="${w.id}" data-f="deliverable" value="${esc(w.deliverable)}" style="min-width:120px;padding:5px 7px;"></td>
+                    <td style="white-space:nowrap;">
+                      <div style="display:flex;gap:6px;align-items:center;">
+                        <input class="fw-inl" data-id="${w.id}" data-f="sample_url" value="${esc(w.sample_url)}" placeholder="https://..." style="width:140px;padding:5px 7px;">
+                        ${w.sample_url ? `<a class="btn btn-dark btn-sm" href="${esc(w.sample_url)}" target="_blank" rel="noopener">Open</a>` : ""}
+                      </div>
+                    </td>
+                    <td>
+                      <select class="fw-inl" data-id="${w.id}" data-f="status" style="width:auto;padding:5px 8px;">
+                        ${["Pending", "In Progress", "Completed", "Delivered"].map((s) => `<option ${w.status === s ? "selected" : ""}>${s}</option>`).join("")}
+                      </select>
+                    </td>
+                    <td><input class="fw-inl" data-id="${w.id}" data-f="notes" value="${esc(w.notes)}" style="min-width:120px;padding:5px 7px;"></td>
+                    <td class="no-print"><button class="btn btn-danger btn-sm del-fw-btn" data-id="${w.id}">Del</button></td>
+                  </tr>
+                `).join("") : `<tr><td colspan="8" class="muted">No work entries in this folder yet.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ""}
+    `;
+  }
+
+  function renderLeads() {
+    const q = state.filters.leadQuery.toLowerCase();
+    const rows = state.leads.filter((l) => {
+      if (state.filters.leadStatus !== "All" && l.status !== state.filters.leadStatus) return false;
+      if (q && !`${l.firm_name} ${l.contact_person} ${l.area} ${l.whatsapp} ${l.instagram} ${l.website_details} ${l.notes}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    const contacted = state.leads.filter((l) => l.status === "Contacted").length;
+    const interested = state.leads.filter((l) => l.status === "Interested" || l.status === "Converted").length;
+
+    return `
+      <div class="kpis">
+        <div class="kpi-card"><small>Total Leads</small><b>${state.leads.length}</b></div>
+        <div class="kpi-card"><small>New Leads</small><b>${state.leads.filter((l) => l.status === "New Lead").length}</b></div>
+        <div class="kpi-card"><small>Contacted</small><b style="color:var(--info);">${contacted}</b></div>
+        <div class="kpi-card"><small>Interested / Converted</small><b style="color:var(--ok);">${interested}</b></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Auto-Message WhatsApp Pitch Template</h3>
+            <div class="muted">Use <code>{name}</code>, <code>{firm}</code>, <code>{area}</code> — pre-fills automatically when you click any WhatsApp button</div>
+          </div>
+          <button id="save-lead-tpl-btn" class="btn btn-primary btn-sm">Save Template</button>
+        </div>
+        <textarea id="lead-tpl-inp" rows="2">${esc(state.lead_template)}</textarea>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Client Leads &amp; Outreach (${rows.length})</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="fl-q" placeholder="Search firm, area, number..." value="${esc(state.filters.leadQuery)}" style="width:200px;">
+            <select id="fl-s" style="width:auto;">
+              <option value="All">All Statuses</option>
+              ${["New Lead", "Contacted", "Interested", "Follow Up", "Converted"].map((s) => `<option ${state.filters.leadStatus === s ? "selected" : ""}>${s}</option>`).join("")}
+            </select>
+            <button id="add-lead-btn" class="btn btn-primary btn-sm">+ Add Lead</button>
+            <button id="export-leads-csv" class="btn btn-dark btn-sm">Export CSV</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>#</th><th>Firm / Agency Name</th><th>Contact Person</th><th>Area / Address</th><th>WhatsApp (Click to Chat)</th><th>Instagram</th><th>Website / Details</th><th>Status</th><th>Notes</th><th>Action</th></tr></thead>
+            <tbody>
+              ${rows.map((l, idx) => {
+                const waUrl = buildWaUrl(l);
+                const igVal = (l.instagram || "").trim();
+                const igHref = igVal ? (igVal.startsWith("http") ? igVal : `https://instagram.com/${igVal.replace(/^@/, "")}`) : "";
+                return `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td><input class="l-inl" data-id="${l.id}" data-f="firm_name" value="${esc(l.firm_name)}" style="min-width:165px;padding:5px 7px;font-weight:600;"></td>
+                    <td><input class="l-inl" data-id="${l.id}" data-f="contact_person" value="${esc(l.contact_person)}" placeholder="—" style="min-width:120px;padding:5px 7px;"></td>
+                    <td><input class="l-inl" data-id="${l.id}" data-f="area" value="${esc(l.area)}" style="min-width:125px;padding:5px 7px;"></td>
+                    <td style="white-space:nowrap;">
+                      <div style="display:flex;gap:6px;align-items:center;">
+                        <input class="l-inl mono" data-id="${l.id}" data-f="whatsapp" value="${esc(l.whatsapp)}" style="width:135px;padding:5px 7px;">
+                        ${waUrl !== "#" ? `<a class="btn btn-sm" style="background:#16A34A;color:#fff;" href="${waUrl}" target="_blank" rel="noopener">WhatsApp</a>` : ""}
+                      </div>
+                    </td>
+                    <td style="white-space:nowrap;">
+                      <div style="display:flex;gap:6px;align-items:center;">
+                        <input class="l-inl" data-id="${l.id}" data-f="instagram" value="${esc(l.instagram)}" placeholder="@handle" style="width:115px;padding:5px 7px;">
+                        ${igHref ? `<a class="btn btn-ghost btn-sm" href="${esc(igHref)}" target="_blank" rel="noopener">IG</a>` : ""}
+                      </div>
+                    </td>
+                    <td><input class="l-inl" data-id="${l.id}" data-f="website_details" value="${esc(l.website_details)}" placeholder="—" style="min-width:140px;padding:5px 7px;"></td>
+                    <td>
+                      <select class="l-inl" data-id="${l.id}" data-f="status" style="width:auto;padding:5px 8px;">
+                        ${["New Lead", "Contacted", "Interested", "Follow Up", "Converted"].map((s) => `<option ${l.status === s ? "selected" : ""}>${s}</option>`).join("")}
+                      </select>
+                    </td>
+                    <td><input class="l-inl" data-id="${l.id}" data-f="notes" value="${esc(l.notes)}" placeholder="Follow-up note" style="min-width:120px;padding:5px 7px;"></td>
+                    <td><button class="btn btn-danger btn-sm del-lead-btn" data-id="${l.id}">Del</button></td>
+                  </tr>
+                `;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
   function renderVault() {
     const items = state.vault.filter((v) => {
       if (state.filters.vaultCat !== "All Packages" && v.category !== state.filters.vaultCat) return false;
@@ -995,6 +1236,8 @@
       if (state.showSalary) body = renderSalaryView();
       else if (state.user.role === "editor" || state.tab === "editors_work") body = renderEditorWorkspace();
       else if (state.tab === "clients" && state.user.role === "main_admin") body = renderClientSheet();
+      else if (state.tab === "folders" && state.user.role === "main_admin") body = renderClientFolders();
+      else if (state.tab === "leads" && state.user.role === "main_admin") body = renderLeads();
       else if (state.tab === "vault" && state.user.role === "main_admin") body = renderVault();
       else if (state.tab === "credentials" && state.user.role === "main_admin") body = renderCredentials();
     } catch (err) {
@@ -1206,6 +1449,135 @@
         r.readAsDataURL(file);
       };
     });
+
+    // Client Folders & Work Logs
+    document.querySelectorAll(".folder-card").forEach((c) => {
+      c.onclick = () => { state.filters.selectedFolderId = Number(c.dataset.fid); render(); };
+    });
+    if (el("new-folder-form")) {
+      el("new-folder-form").onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const res = await api("/api/folders", { method: "POST", body: { name: el("nf-name").value, subtitle: el("nf-sub").value } });
+          state.folders.push(res.folder);
+          state.filters.selectedFolderId = res.folder.id;
+          showToast("Folder created");
+          render();
+        } catch (err) { showToast(err.message); }
+      };
+    }
+    if (el("add-folder-work-form")) {
+      el("add-folder-work-form").onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const fid = state.filters.selectedFolderId || (state.folders[0] && state.folders[0].id);
+          const res = await api(`/api/folders/${fid}/works`, {
+            method: "POST",
+            body: { work_date: el("fw-date").value, title: el("fw-title").value, deliverable: el("fw-deliv").value, sample_url: el("fw-url").value, status: el("fw-st").value, notes: el("fw-notes").value },
+          });
+          state.folder_works.unshift(res.work);
+          showToast("Work entry added");
+          render();
+        } catch (err) { showToast(err.message); }
+      };
+    }
+    document.querySelectorAll(".fw-inl").forEach((inp) => {
+      inp.onchange = async () => {
+        try {
+          const res = await api(`/api/folder-works/${inp.dataset.id}`, { method: "PATCH", body: { [inp.dataset.f]: inp.value } });
+          const i = state.folder_works.findIndex((w) => w.id === res.work.id);
+          if (i >= 0) state.folder_works[i] = res.work;
+          render();
+        } catch (err) { showToast(err.message); }
+      };
+    });
+    document.querySelectorAll(".del-fw-btn").forEach((b) => {
+      b.onclick = async () => {
+        try {
+          await api(`/api/folder-works/${b.dataset.id}`, { method: "DELETE" });
+          state.folder_works = state.folder_works.filter((w) => w.id !== Number(b.dataset.id));
+          render();
+        } catch (err) { showToast(err.message); }
+      };
+    });
+    if (el("ff-m")) el("ff-m").onchange = (e) => { state.filters.folderMonth = e.target.value; render(); };
+    if (el("ff-y")) el("ff-y").onchange = (e) => { state.filters.folderYear = e.target.value; render(); };
+    if (el("print-folder-btn")) el("print-folder-btn").onclick = () => window.print();
+    if (el("export-folder-csv")) {
+      el("export-folder-csv").onclick = () => {
+        const activeId = state.filters.selectedFolderId || (state.folders[0] && state.folders[0].id);
+        const f = state.folders.find((x) => x.id === activeId);
+        const works = state.folder_works.filter((w) => {
+          if (w.folder_id !== activeId) return false;
+          if (state.filters.folderMonth !== "All" && w.work_month !== Number(state.filters.folderMonth)) return false;
+          if (state.filters.folderYear !== "All" && String(w.work_year) !== state.filters.folderYear) return false;
+          return true;
+        });
+        const lines = ["#,Date,Work Title,Deliverable,Sample Link,Status,Notes"].concat(
+          works.map((w, i) => [i + 1, formatINDate(w.work_date), w.title, w.deliverable, w.sample_url, w.status, w.notes].map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","))
+        );
+        const slug = String(f ? f.name : "client").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+        a.download = `focus-cinema-${slug}-sheet.csv`;
+        a.click();
+      };
+    }
+
+    // Leads & Outreach
+    if (el("save-lead-tpl-btn")) {
+      el("save-lead-tpl-btn").onclick = async () => {
+        try {
+          const tpl = el("lead-tpl-inp").value;
+          const res = await api("/api/leads/template", { method: "PUT", body: { template: tpl } });
+          state.lead_template = res.lead_template;
+          showToast("Auto-message template saved");
+          render();
+        } catch (err) { showToast(err.message); }
+      };
+    }
+    if (el("add-lead-btn")) {
+      el("add-lead-btn").onclick = async () => {
+        try {
+          const res = await api("/api/leads", { method: "POST", body: { firm_name: "New Agency", area: "Vasai", status: "New Lead" } });
+          state.leads.push(res.lead);
+          showToast("Lead added");
+          render();
+        } catch (err) { showToast(err.message); }
+      };
+    }
+    if (el("fl-q")) el("fl-q").oninput = (e) => { state.filters.leadQuery = e.target.value; render(); };
+    if (el("fl-s")) el("fl-s").onchange = (e) => { state.filters.leadStatus = e.target.value; render(); };
+    document.querySelectorAll(".l-inl").forEach((inp) => {
+      inp.onchange = async () => {
+        try {
+          const res = await api(`/api/leads/${inp.dataset.id}`, { method: "PATCH", body: { [inp.dataset.f]: inp.value } });
+          const i = state.leads.findIndex((l) => l.id === res.lead.id);
+          if (i >= 0) state.leads[i] = res.lead;
+          render();
+        } catch (err) { showToast(err.message); }
+      };
+    });
+    document.querySelectorAll(".del-lead-btn").forEach((b) => {
+      b.onclick = async () => {
+        try {
+          await api(`/api/leads/${b.dataset.id}`, { method: "DELETE" });
+          state.leads = state.leads.filter((l) => l.id !== Number(b.dataset.id));
+          render();
+        } catch (err) { showToast(err.message); }
+      };
+    });
+    if (el("export-leads-csv")) {
+      el("export-leads-csv").onclick = () => {
+        const lines = ["Firm,Contact,Area,WhatsApp,Instagram,Website,Status,Notes"].concat(
+          state.leads.map((l) => [l.firm_name, l.contact_person, l.area, l.whatsapp, l.instagram, l.website_details, l.status, l.notes].map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","))
+        );
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+        a.download = "focus-cinema-leads.csv";
+        a.click();
+      };
+    }
 
     // Vault
     if (el("vault-upload-form")) {

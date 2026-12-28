@@ -134,6 +134,45 @@ def init_db() -> None:
             uploaded_by TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS leads (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            firm_name TEXT NOT NULL,
+            contact_person TEXT DEFAULT '',
+            area TEXT DEFAULT '',
+            whatsapp TEXT DEFAULT '',
+            instagram TEXT DEFAULT '',
+            website_details TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'New Lead' CHECK(status IN ('New Lead', 'Contacted', 'Interested', 'Follow Up', 'Converted')),
+            notes TEXT DEFAULT '',
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS client_folders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            subtitle TEXT DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS folder_works (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            folder_id INTEGER NOT NULL REFERENCES client_folders(id) ON DELETE CASCADE,
+            work_date TEXT NOT NULL,
+            work_month INTEGER NOT NULL,
+            work_year INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            deliverable TEXT DEFAULT '',
+            sample_url TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'In Progress' CHECK(status IN ('Pending', 'In Progress', 'Completed', 'Delivered')),
+            notes TEXT DEFAULT '',
+            updated_at TEXT NOT NULL
+        );
         """
     )
 
@@ -211,6 +250,58 @@ def init_db() -> None:
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 c,
             )
+
+    # Seed 14 Real Estate Agency leads if leads table is empty
+    if cur.execute("SELECT COUNT(*) FROM leads").fetchone()[0] == 0:
+        now = utc_now()
+        seed_leads = [
+            ("Vastu Enterprise", "", "Vasai East", "+91 99752 54894", "", "vastuenterprise.com", "New Lead", ""),
+            ("Dattani Estate Developers", "", "Vasai West", "+91 99200 94763", "", "+91 84259 49996", "New Lead", ""),
+            ("Krishna Enterprises", "K.D. Upadhyay", "Vasai East", "+91 93211 14198", "", "krishnarealestateagency.in", "New Lead", ""),
+            ("Shree Krishna Enterprises", "Krishna", "Vasai East / West", "+91 99751 65819", "", "", "New Lead", ""),
+            ("Sheetal Properties", "Kiran B.", "Vasai East / West", "+91 91683 10999", "", "", "New Lead", ""),
+            ("Revant Enterprises", "Manoj Parmar", "Vasai East / West", "+91 77700 08881", "", "", "New Lead", ""),
+            ("Swastik Property Consultant", "Pradeep", "Vasai East / West", "+91 99759 39300", "", "+91 81693 83103", "New Lead", ""),
+            ("Khushi Estate Agency", "Narsingh Joshi", "Vasai East / West", "+91 93200 45566", "", "", "New Lead", ""),
+            ("Jai Mata Ji Properties", "Vijay S. Giri", "Vasai East / West", "+91 99677 59745", "", "", "New Lead", ""),
+            ("Tathastu Group Property Consultant", "Lalit Sakpal", "Vasai East / West", "+91 90960 01818", "", "", "New Lead", ""),
+            ("Welcome Enterprises", "Yakub", "Vasai West", "+91 70585 51432", "", "", "New Lead", ""),
+            ("Shree Mahakali Real Estate", "Vilas Tawade", "Vasai East / West", "+91 93225 76402", "", "", "New Lead", ""),
+            ("Bhagyalaxmi Real Estate", "Rahul Jain", "Vasai East / West", "+91 78758 08080", "", "", "New Lead", ""),
+            ("Jai Sai Enterprises", "Shahzada Khan", "Vasai West", "+91 97656 60665", "", "", "New Lead", ""),
+        ]
+        for l in seed_leads:
+            cur.execute(
+                """INSERT INTO leads (firm_name, contact_person, area, whatsapp, instagram, website_details, status, notes, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (*l, now),
+            )
+    if cur.execute("SELECT COUNT(*) FROM app_settings WHERE key = 'lead_template'").fetchone()[0] == 0:
+        cur.execute(
+            "INSERT INTO app_settings (key, value) VALUES ('lead_template', ?)",
+            ("Hi {name}, Focus Cinema here! We help real estate brands in {area} with cinematic drone walkthroughs & high-converting property reels. Would love to share our portfolio & monthly packages!",),
+        )
+
+    if cur.execute("SELECT COUNT(*) FROM client_folders").fetchone()[0] == 0:
+        now = utc_now()
+        seed_folders = [
+            ("Homestone Properties", "Monthly Video & Digital Retainer"),
+            ("Growmore India Housing Pvt. Ltd.", "Video Production & Reels"),
+            ("Retainer & Regular Works", "Standard Monthly Edits & Shoots"),
+            ("Aerial & Drone Shoots", "Drone Walkthroughs & Raw Data"),
+            ("Web & Software Projects", "Websites & Custom Studio Software"),
+        ]
+        for fname, sub in seed_folders:
+            cur.execute("INSERT INTO client_folders (name, subtitle, created_at) VALUES (?, ?, ?)", (fname, sub, now))
+        # Seed sample entries so folders look ready immediately
+        cur.execute(
+            "INSERT INTO folder_works (folder_id, work_date, work_month, work_year, title, deliverable, sample_url, status, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (1, "2026-12-01", 12, 2026, "Homestone — 8-10 Property Reels", "8-10 Vertical Reels", "", "Delivered", "December batch completed", now),
+        )
+        cur.execute(
+            "INSERT INTO folder_works (folder_id, work_date, work_month, work_year, title, deliverable, sample_url, status, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (2, "2026-11-01", 11, 2026, "Growmore — 20+ Videos Pack", "20+ Property Videos", "", "Delivered", "November deliverables sent", now),
+        )
 
     conn.commit()
     conn.close()
