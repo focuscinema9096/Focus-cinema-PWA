@@ -1530,7 +1530,7 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 return
             uid = parts[2]
             if uid == user["id"]:
-                self._send_json(400, {"error": "Cannot delete your own Main Admin account"})
+                self._send_json(400, {"error": "Cannot delete your own Super Admin Access account"})
                 return
             conn = get_conn()
             try:
@@ -1559,18 +1559,18 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 self._send_json(401, {"error": "Invalid ID or password"})
                 return
             if not row["active"]:
-                self._send_json(403, {"error": "Account is suspended. Contact Main Admin."})
+                self._send_json(403, {"error": "Account is suspended. Contact Super Admin."})
                 return
             # Enforce three-tier login tab separation
             if login_tab and row["role"] != login_tab:
                 if login_tab == "admin_manager":
-                    self._send_json(403, {"error": "Access denied: Only Main Admin-issued Manager credentials can use Manager Login."})
+                    self._send_json(403, {"error": "Access denied: Only Super Admin-issued Manager credentials can use Manager Login."})
                     return
                 if login_tab == "main_admin":
-                    self._send_json(403, {"error": "Access denied: Only Main Admin credentials are allowed here."})
+                    self._send_json(403, {"error": "Access denied: Only Super Admin Access credentials are allowed here."})
                     return
                 if login_tab == "editor":
-                    self._send_json(403, {"error": "Please sign in via Manager Login or Main Admin tab."})
+                    self._send_json(403, {"error": "Please sign in via Manager Login or Super Admin Access tab."})
                     return
             token = secrets.token_urlsafe(32)
             conn.execute("INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)", (token, row["id"], utc_now()))

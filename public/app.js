@@ -348,8 +348,8 @@
   function renderLogin() {
     const tabMeta = {
       editor: { title: "Editor Login", hint: "Sign in with your assigned Editor ID & Password." },
-      admin_manager: { title: "Manager Login", hint: "Restricted Editor Control Panel — Main Admin-issued Manager credentials only." },
-      main_admin: { title: "Main Admin", hint: "Full studio control: Client Sheet, PDF Vault, Editors, Salaries & Focus AI." },
+      admin_manager: { title: "Manager Login", hint: "Restricted Editor Control Panel — Super Admin Access-issued Manager credentials only." },
+      main_admin: { title: "Super Admin Access", hint: "Full studio control: Client Sheet, PDF Vault, Editors, Salaries & Focus AI." },
     }[state.loginTab];
 
     appEl.innerHTML = `
@@ -365,7 +365,7 @@
           <div class="login-tabs">
             <button class="login-tab ${state.loginTab === "editor" ? "active" : ""}" data-ltab="editor">Editor Login</button>
             <button class="login-tab ${state.loginTab === "admin_manager" ? "active" : ""}" data-ltab="admin_manager">Manager Login</button>
-            <button class="login-tab ${state.loginTab === "main_admin" ? "active" : ""}" data-ltab="main_admin">Main Admin</button>
+            <button class="login-tab ${state.loginTab === "main_admin" ? "active" : ""}" data-ltab="main_admin">Super Admin Access</button>
           </div>
           <p class="muted" style="margin-bottom:14px;">${tabMeta.hint}</p>
           <form id="login-form">
@@ -405,7 +405,7 @@
 
   function renderTopBar() {
     const role = state.user.role;
-    const roleLabel = role === "main_admin" ? "Main Admin" : role === "admin_manager" ? "Admin Manager" : "Video Editor";
+    const roleLabel = role === "main_admin" ? "Super Admin Access" : role === "admin_manager" ? "Admin Manager" : "Video Editor";
     const unread = state.alerts.filter((a) => !a.is_read).length;
 
     return `
@@ -1360,7 +1360,7 @@
       <div class="card">
         <div class="card-head">
           <div>
-            <h3>Security &amp; Passwords Vault (Main Admin Only)</h3>
+            <h3>Security &amp; Passwords Vault (Super Admin Access Only)</h3>
             <div class="muted">Store website passwords, domain emails, phone numbers, AI tools used &amp; confidential client info</div>
           </div>
         </div>
