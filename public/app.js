@@ -846,12 +846,13 @@
         <div class="card-head"><h3>All Studio Accounts</h3></div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>ID</th><th>Name</th><th>Role</th><th>Specialty</th><th>Status</th><th>Actions</th></tr></thead>
+            <thead><tr><th>ID</th><th>Name</th><th>Password</th><th>Role</th><th>Specialty</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>
               ${state.users.map((u) => `
                 <tr>
-                  <td class="mono">${esc(u.id)}</td>
+                  <td class="mono"><b>${esc(u.id)}</b></td>
                   <td><b>${esc(u.name)}</b></td>
+                  <td class="mono"><b>${esc(u.display_passcode || "—")}</b></td>
                   <td><span class="role-badge ${esc(u.role)}">${esc(u.role)}</span></td>
                   <td>${esc(u.specialty)}</td>
                   <td>${u.active ? pill("Received").replace("Received", "Active") : pill("Pending").replace("Pending", "Suspended")}</td>
@@ -1262,8 +1263,11 @@
         const np = prompt(`Enter new password for ${b.dataset.id}:`);
         if (!np) return;
         try {
-          await api(`/api/credentials/${b.dataset.id}`, { method: "PATCH", body: { passcode: np } });
+          const res = await api(`/api/credentials/${b.dataset.id}`, { method: "PATCH", body: { passcode: np } });
+          const ui = state.users.findIndex((u) => u.id === res.user.id);
+          if (ui >= 0) state.users[ui] = res.user;
           showToast(`Password updated for ${b.dataset.id}`);
+          render();
         } catch (err) { showToast(err.message); }
       };
     });

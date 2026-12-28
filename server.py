@@ -63,9 +63,11 @@ def rows_to_list(rows):
     return [dict(r) for r in rows]
 
 
-def sanitize_user(row) -> dict:
+def sanitize_user(row, include_passcode: bool = False) -> dict:
     d = dict(row)
     d.pop("passcode_hash", None)
+    if not include_passcode:
+        d.pop("display_passcode", None)
     return d
 
 
@@ -250,7 +252,7 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
             conn = get_conn()
             try:
                 rows = conn.execute("SELECT * FROM users ORDER BY role, id").fetchall()
-                self._send_json(200, {"users": [sanitize_user(r) for r in rows]})
+                self._send_json(200, {"users": [sanitize_user(r, include_passcode=True) for r in rows]})
             finally:
                 conn.close()
             return
@@ -545,16 +547,18 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                     return
                 now = utc_now()
                 conn.execute(
-                    "INSERT INTO users (id, name, role, specialty, passcode_hash, active, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)",
-                    (uid, name, role, (data.get("specialty") or "").strip(), hash_passcode(passcode), now),
+                    "INSERT INTO users (id, name, role, specialty, passcode_hash, display_passcode, active, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
+                    (uid, name, role, (data.get("specialty") or "").strip(), hash_passcode(passcode), passcode, now),
                 )
                 conn.commit()
-                created = sanitize_user(conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone())
+                created = sanitize_user(conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone(), include_passcode=True)
             finally:
                 conn.close()
             BROKER.publish("credentials_updated", {"action": "create", "user": created}, target_roles={"main_admin"})
             if role == "editor":
-                BROKER.publish("editor_updated", {"action": "create", "editor": created}, target_roles={"main_admin", "admin_manager"})
+                ed_pub = dict(created)
+                ed_pub.pop("display_passcode", None)
+                BROKER.publish("editor_updated", {"action": "create", "editor": ed_pub}, target_roles={"main_admin", "admin_manager"})
             self._send_json(201, {"user": created, "issued_passcode": passcode})
             return
 
@@ -576,8 +580,8 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                     return
                 now = utc_now()
                 conn.execute(
-                    "INSERT INTO users (id, name, role, specialty, passcode_hash, active, created_at) VALUES (?, ?, 'editor', ?, ?, 1, ?)",
-                    (uid, name, (data.get("specialty") or "Video Editor").strip(), hash_passcode(passcode), now),
+                    "INSERT INTO users (id, name, role, specialty, passcode_hash, display_passcode, active, created_at) VALUES (?, ?, 'editor', ?, ?, ?, 1, ?)",
+                    (uid, name, (data.get("specialty") or "Video Editor").strip(), hash_passcode(passcode), passcode, now),
                 )
                 conn.commit()
                 editor = sanitize_user(conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone())
@@ -871,9 +875,10 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                     return
                 np = (data.get("passcode") or "").strip()
                 ph = hash_passcode(np) if np else ed["passcode_hash"]
+                dp = np if np else ed["display_passcode"]
                 conn.execute(
-                    "UPDATE users SET name = ?, specialty = ?, active = ?, passcode_hash = ? WHERE id = ?",
-                    (data.get("name", ed["name"]), data.get("specialty", ed["specialty"]), int(data.get("active", ed["active"])), ph, eid),
+                    "UPDATE users SET name = ?, specialty = ?, active = ?, passcode_hash = ?, display_passcode = ? WHERE id = ?",
+                    (data.get("name", ed["name"]), data.get("specialty", ed["specialty"]), int(data.get("active", ed["active"])), ph, dp, eid),
                 )
                 conn.commit()
                 updated = sanitize_user(conn.execute("SELECT * FROM users WHERE id = ?", (eid,)).fetchone())
@@ -898,17 +903,20 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                     return
                 np = (data.get("passcode") or "").strip()
                 ph = hash_passcode(np) if np else target["passcode_hash"]
+                dp = np if np else target["display_passcode"]
                 conn.execute(
-                    "UPDATE users SET name = ?, specialty = ?, active = ?, passcode_hash = ? WHERE id = ?",
-                    (data.get("name", target["name"]), data.get("specialty", target["specialty"]), int(data.get("active", target["active"])), ph, uid),
+                    "UPDATE users SET name = ?, specialty = ?, active = ?, passcode_hash = ?, display_passcode = ? WHERE id = ?",
+                    (data.get("name", target["name"]), data.get("specialty", target["specialty"]), int(data.get("active", target["active"])), ph, dp, uid),
                 )
                 conn.commit()
-                updated = sanitize_user(conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone())
+                updated = sanitize_user(conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone(), include_passcode=True)
             finally:
                 conn.close()
             BROKER.publish("credentials_updated", {"action": "update", "user": updated}, target_roles={"main_admin"})
             if updated["role"] == "editor":
-                BROKER.publish("editor_updated", {"action": "update", "editor": updated}, target_roles={"main_admin", "admin_manager"})
+                ed_pub = dict(updated)
+                ed_pub.pop("display_passcode", None)
+                BROKER.publish("editor_updated", {"action": "update", "editor": ed_pub}, target_roles={"main_admin", "admin_manager"})
             self._send_json(200, {"user": updated})
             return
 
@@ -1093,7 +1101,7 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
             if role == "main_admin":
                 payload["clients"] = rows_to_list(conn.execute("SELECT * FROM clients ORDER BY shoot_year DESC, shoot_month DESC, id DESC").fetchall())
                 payload["vault"] = rows_to_list(conn.execute("SELECT * FROM pdf_vault ORDER BY id DESC").fetchall())
-                payload["users"] = [sanitize_user(r) for r in conn.execute("SELECT * FROM users ORDER BY role, id").fetchall()]
+                payload["users"] = [sanitize_user(r, include_passcode=True) for r in conn.execute("SELECT * FROM users ORDER BY role, id").fetchall()]
                 payload["editors"] = [u for u in payload["users"] if u["role"] == "editor"]
                 payload["tasks"] = rows_to_list(conn.execute("SELECT * FROM tasks ORDER BY id DESC").fetchall())
                 payload["alerts"] = rows_to_list(conn.execute("SELECT * FROM alerts ORDER BY id DESC LIMIT 60").fetchall())

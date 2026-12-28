@@ -57,6 +57,7 @@ def init_db() -> None:
             role TEXT NOT NULL CHECK(role IN ('main_admin', 'admin_manager', 'editor')),
             specialty TEXT DEFAULT '',
             passcode_hash TEXT NOT NULL,
+            display_passcode TEXT DEFAULT '',
             active INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL
         );
@@ -136,6 +137,13 @@ def init_db() -> None:
         """
     )
 
+    # Safe migration for existing DBs
+    cols = [r[1] for r in cur.execute("PRAGMA table_info(users)").fetchall()]
+    if "display_passcode" not in cols:
+        cur.execute("ALTER TABLE users ADD COLUMN display_passcode TEXT DEFAULT ''")
+        for uid, pwd in [("ADM-001", "admin2026"), ("jishan.focuscinema", "jishan2008"), ("Amaan.fc", "amaan123"), ("Jishan.fc", "jishan123")]:
+            cur.execute("UPDATE users SET display_passcode = ? WHERE id = ? AND (display_passcode IS NULL OR display_passcode = '')", (pwd, uid))
+
     existing = cur.execute("SELECT COUNT(*) FROM users").fetchone()[0]
     if existing == 0:
         now = utc_now()
@@ -147,8 +155,8 @@ def init_db() -> None:
         ]
         for uid, name, role, spec, pwd in seed_users:
             cur.execute(
-                "INSERT INTO users (id, name, role, specialty, passcode_hash, active, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)",
-                (uid, name, role, spec, hash_passcode(pwd), now),
+                "INSERT INTO users (id, name, role, specialty, passcode_hash, display_passcode, active, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
+                (uid, name, role, spec, hash_passcode(pwd), pwd, now),
             )
 
         seed_tasks = [
