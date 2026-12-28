@@ -1530,7 +1530,7 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 return
             uid = parts[2]
             if uid == user["id"]:
-                self._send_json(400, {"error": "Cannot delete your own Super Admin Access account"})
+                self._send_json(400, {"error": "Cannot delete your own Super Admin account"})
                 return
             conn = get_conn()
             try:
@@ -1567,10 +1567,10 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                     self._send_json(403, {"error": "Access denied: Only Super Admin-issued Manager credentials can use Manager Login."})
                     return
                 if login_tab == "main_admin":
-                    self._send_json(403, {"error": "Access denied: Only Super Admin Access credentials are allowed here."})
+                    self._send_json(403, {"error": "Access denied: Only Super Admin credentials are allowed here."})
                     return
                 if login_tab == "editor":
-                    self._send_json(403, {"error": "Please sign in via Manager Login or Super Admin Access tab."})
+                    self._send_json(403, {"error": "Please sign in via Manager Login or Super Admin tab."})
                     return
             token = secrets.token_urlsafe(32)
             conn.execute("INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)", (token, row["id"], utc_now()))

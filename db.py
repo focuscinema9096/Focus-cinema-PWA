@@ -199,7 +199,7 @@ def init_db() -> None:
     if existing == 0:
         now = utc_now()
         seed_users = [
-            ("ADM-001", "Faezan Khan (Super Admin Access)", "main_admin", "Studio Owner", "admin2026"),
+            ("ADM-001", "Faezan Khan (Super Admin)", "main_admin", "Studio Owner", "admin2026"),
             ("jishan.focuscinema", "Jishan Khan", "admin_manager", "Admin Manager", "jishan2008"),
             ("Amaan.fc", "Amaan Shaikh", "editor", "Video Editor", "amaan123"),
             ("Jishan.fc", "Jishan Khan", "editor", "Video Editor", "jishan123"),
