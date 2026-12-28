@@ -422,6 +422,55 @@ tr:hover td { background: #FAF8F5; }
   filter: none;
 }
 
+/* Home Hero & Bento Polish */
+.home-hero {
+  position: relative;
+  overflow: hidden;
+  padding: 26px 28px;
+  border-radius: 24px;
+  background: radial-gradient(circle at 90% 15%, rgba(217, 0, 0, 0.28), transparent 45%),
+              linear-gradient(135deg, #141210 0%, #241F1B 100%);
+  color: #F4F1EC;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 24px 54px -24px rgba(20, 18, 16, 0.48);
+  margin-bottom: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.home-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.home-hero .btn-ghost {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #F4F1EC;
+}
+.home-hero .btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.avatar-dot {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  background: #141210;
+  color: #F4F1EC;
+  display: grid;
+  place-items: center;
+  font-family: 'Outfit', sans-serif;
+  font-weight: 700;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
 @media print {
   .topbar, .tabs, .no-print { display: none !important; }
   body { background: #fff; }

@@ -424,7 +424,6 @@
         <div class="topbar-right">
           <button id="sync-reconnect-btn" class="sync-pill" style="cursor:pointer;" title="Click to reconnect live sync"><span class="sync-dot ${state.syncLive ? "live" : ""}"></span><span class="sync-label">${state.syncLive ? "Live Cloud Sync" : "Offline Cache (Tap to Sync)"}</span></button>
           <button id="toggle-salary-btn" class="btn ${state.showSalary ? "btn-dark" : "btn-ghost"} btn-sm">Salary</button>
-          ${role === "main_admin" ? `<button id="toggle-amt-eye-btn" class="btn ${state.hideAmounts ? "btn-ghost" : "btn-dark"} btn-sm" title="${state.hideAmounts ? "Show All Amounts" : "Hide All Amounts"}">${state.hideAmounts ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>` : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`}</button>` : ""}
           ${role !== "editor" ? `<button id="open-alerts-btn" class="btn btn-ghost btn-sm">Alerts (${unread})</button>` : ""}
           ${role === "main_admin" ? `<button id="open-ai-btn" class="btn btn-primary btn-sm">Focus AI</button>` : ""}
           ${role === "main_admin" ? `<button id="open-backup-btn" class="btn btn-ghost btn-sm">Backup / Restore</button>` : ""}
@@ -714,11 +713,27 @@
     };
 
     return `
+      <div class="home-hero">
+        <div>
+          <div class="mono" style="font-size:11px;letter-spacing:.1em;color:#F87171;margin-bottom:6px;">FOCUS CINEMA &bull; STUDIO COMMAND CENTER &bull; ${formatINDate(todayISO)}</div>
+          <h1 class="display" style="font-size:28px;font-weight:800;">Welcome back, ${esc(state.user.name.split(" (")[0])}</h1>
+          <div style="color:#C5BEB6;font-size:13.5px;margin-top:6px;">
+            ${upcomingShoots.length} upcoming shoots scheduled &bull; ${monthEdits.length} edits this month &bull; ${completedEdits.length} total completed
+          </div>
+        </div>
+        <div class="home-hero-actions">
+          <button class="btn btn-primary btn-sm" data-tab="clients">Client Sheet</button>
+          <button class="btn btn-ghost btn-sm" data-tab="folders">Client Folders</button>
+          <button class="btn btn-ghost btn-sm" data-tab="leads">Leads (${state.leads.length})</button>
+          <button class="btn btn-ghost btn-sm" data-tab="security">Security Vault</button>
+        </div>
+      </div>
+
       <div class="kpis">
-        <div class="kpi-card"><small>Clients / Shoots This Month (${MONTHS_SHORT[curM - 1]})</small><b>${monthClients.length}</b></div>
-        <div class="kpi-card"><small>Video Edits This Month</small><b>${monthEdits.length}</b></div>
-        <div class="kpi-card"><small>Completed / Delivered Edits</small><b style="color:var(--ok);">${completedEdits.length} / ${state.tasks.length}</b></div>
-        <div class="kpi-card"><small>Upcoming Scheduled Shoots</small><b style="color:var(--accent);">${upcomingShoots.length}</b></div>
+        <div class="kpi-card" style="border-top:3px solid var(--accent);"><small>Clients / Shoots (${MONTHS_SHORT[curM - 1]})</small><b>${monthClients.length}</b></div>
+        <div class="kpi-card" style="border-top:3px solid var(--info);"><small>Video Edits (${MONTHS_SHORT[curM - 1]})</small><b>${monthEdits.length}</b></div>
+        <div class="kpi-card" style="border-top:3px solid var(--ok);"><small>Completed / Delivered</small><b style="color:var(--ok);">${completedEdits.length} / ${state.tasks.length}</b></div>
+        <div class="kpi-card" style="border-top:3px solid #F59E0B;"><small>Upcoming Scheduled</small><b style="color:var(--accent);">${upcomingShoots.length}</b></div>
       </div>
 
       <div class="grid-2">
@@ -728,7 +743,7 @@
             <button class="btn btn-ghost btn-sm" data-tab="editors_work">Open Editors &rarr;</button>
           </div>
           <div class="task-list">
-            ${state.alerts.slice(0, 4).map((a) => `
+            ${state.alerts.slice(0, 3).map((a) => `
               <div class="alert-item ${a.is_read ? "" : "unread"}">
                 <div style="font-weight:600;">${esc(a.message)}</div>
                 <div class="mono muted" style="font-size:11px;margin-top:3px;">${formatINDate(a.created_at)}</div>
@@ -736,11 +751,16 @@
             `).join("")}
             ${state.tasks.slice(0, 5).map((t) => {
               const ed = state.editors.find((e) => e.id === t.editor_id);
+              const edName = ed ? ed.name : t.editor_id;
+              const ini = edName.split(" ").map((p) => p[0]).join("").slice(0, 2).toUpperCase();
               return `
-                <div style="padding:10px 12px;border-radius:14px;background:#fff;border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                  <div>
-                    <div style="font-weight:600;font-size:13.5px;">${esc(t.work_title)}</div>
-                    <div class="muted">${esc(ed ? ed.name : t.editor_id)} &bull; ${esc(t.client_name)} &bull; ${formatINDate(t.work_date)}</div>
+                <div style="padding:11px 13px;border-radius:15px;background:#fff;border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <div class="avatar-dot">${esc(ini)}</div>
+                    <div>
+                      <div style="font-weight:600;font-size:13.5px;">${esc(t.work_title)}</div>
+                      <div class="muted">${esc(edName)} &bull; ${esc(t.client_name)} &bull; ${formatINDate(t.work_date)}</div>
+                    </div>
                   </div>
                   ${pill(t.status)}
                 </div>
@@ -756,7 +776,7 @@
           </div>
           <div class="task-list">
             ${upcomingShoots.length ? upcomingShoots.map((c) => `
-              <div style="padding:12px 14px;border-radius:14px;background:${c.payment_status === "Advance" ? "#FFFBEB" : "#fff"};border:1px solid ${c.payment_status === "Advance" ? "#F59E0B" : "var(--border)"};display:flex;justify-content:space-between;align-items:center;gap:10px;">
+              <div style="padding:12px 14px;border-radius:15px;background:${c.payment_status === "Advance" ? "linear-gradient(135deg,#FFFBEB,#FEF3C7)" : "#fff"};border:1px solid ${c.payment_status === "Advance" ? "#F59E0B" : "var(--border)"};display:flex;justify-content:space-between;align-items:center;gap:10px;">
                 <div>
                   <div style="font-weight:700;font-size:14px;">${esc(c.client_name)}</div>
                   <div class="muted">${esc(c.project_shoot)} &bull; ${esc(c.location || "TBD")}</div>
@@ -876,10 +896,13 @@
         <div class="kpi-card"><small>Delivered</small><b>${delivered} / ${rows.length}</b></div>
       </div>
 
-      <div class="profiles-bar no-print">
-        <span class="mono muted" style="font-size:11px;font-weight:700;">YEAR SEGREGATION:</span>
-        <button class="profile-chip ${state.filters.clientYear === "All" ? "active" : ""}" data-cyear="All">All Years (${state.clients.length} &bull; ${privInr(state.clients.reduce((s, c) => s + Number(c.fee || 0), 0))})</button>
-        ${yearSummary.map((ys) => `<button class="profile-chip ${state.filters.clientYear === ys.y ? "active" : ""}" data-cyear="${ys.y}">${ys.y} (${ys.count} shoots &bull; ${privInr(ys.bill)})</button>`).join("")}
+      <div class="profiles-bar no-print" style="justify-content:space-between;">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+          <span class="mono muted" style="font-size:11px;font-weight:700;">YEAR SEGREGATION:</span>
+          <button class="profile-chip ${state.filters.clientYear === "All" ? "active" : ""}" data-cyear="All">All Years (${state.clients.length} &bull; ${privInr(state.clients.reduce((s, c) => s + Number(c.fee || 0), 0))})</button>
+          ${yearSummary.map((ys) => `<button class="profile-chip ${state.filters.clientYear === ys.y ? "active" : ""}" data-cyear="${ys.y}">${ys.y} (${ys.count} shoots &bull; ${privInr(ys.bill)})</button>`).join("")}
+        </div>
+        <button id="toggle-amt-eye-btn" class="btn ${state.hideAmounts ? "btn-ghost" : "btn-dark"} btn-sm" title="${state.hideAmounts ? "Show All Amounts" : "Hide All Amounts"}">${state.hideAmounts ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>` : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`}</button>
       </div>
 
       <div class="card">
