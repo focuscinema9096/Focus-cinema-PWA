@@ -99,7 +99,10 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
         if length <= 0 or length > 25 * 1024 * 1024:
             return {}
         raw = self.rfile.read(length)
-        return json.loads(raw.decode("utf-8"))
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except Exception:
+            return {}
 
     def _get_auth_user(self):
         auth = self.headers.get("Authorization", "")
@@ -187,9 +190,10 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 return
             with open(fpath, "rb") as f:
                 data = f.read()
+            safe_fn = re.sub(r'["\r\n]', "_", row["bill_pdf_name"] or "bill.pdf")
             self.send_response(200)
             self.send_header("Content-Type", "application/pdf")
-            self.send_header("Content-Disposition", f'inline; filename="{row["bill_pdf_name"]}"')
+            self.send_header("Content-Disposition", f'inline; filename="{safe_fn}"')
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -230,9 +234,10 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 return
             with open(fpath, "rb") as f:
                 data = f.read()
+            safe_fn = re.sub(r'["\r\n]', "_", row["filename"] or "package.pdf")
             self.send_response(200)
             self.send_header("Content-Type", "application/pdf")
-            self.send_header("Content-Disposition", f'inline; filename="{row["filename"]}"')
+            self.send_header("Content-Disposition", f'inline; filename="{safe_fn}"')
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -691,10 +696,18 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 return
             conn = get_conn()
             try:
+                conn.execute("PRAGMA foreign_keys=OFF;")
                 conn.execute("DELETE FROM tasks")
                 conn.execute("DELETE FROM alerts")
                 conn.execute("DELETE FROM salaries")
                 conn.execute("DELETE FROM clients")
+                for u in data.get("users", []):
+                    if u.get("id") != "ADM-001" and u.get("passcode_hash"):
+                        conn.execute(
+                            """INSERT OR REPLACE INTO users (id, name, role, specialty, passcode_hash, active, created_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                            (u["id"], u["name"], u["role"], u.get("specialty", ""), u["passcode_hash"], u.get("active", 1), u.get("created_at", utc_now())),
+                        )
                 for t in data.get("tasks", []):
                     conn.execute(
                         """INSERT INTO tasks (id, editor_id, client_name, work_title, work_date, status, notes, assigned_by, created_at, updated_at)
@@ -714,7 +727,12 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                         (c["id"], c["shoot_month"], c["shoot_year"], c["client_name"], c["project_shoot"], c["shoot_date"], c["booking_date"], c["location"], c["deliverables"], c["fee"], c["advance"], c["payment_status"], c["shoot_status"], c.get("bill_pdf_name", ""), c.get("bill_pdf_stored", ""), c["notes"], c["updated_at"]),
                     )
                 conn.commit()
+            except Exception as exc:
+                conn.rollback()
+                self._send_json(400, {"error": f"Restore failed: {exc}"})
+                return
             finally:
+                conn.execute("PRAGMA foreign_keys=ON;")
                 conn.close()
             self._send_json(200, {"ok": True})
             return

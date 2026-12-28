@@ -1,4 +1,4 @@
-const CACHE_NAME = "focus-cinema-pwa-v1";
+const CACHE_NAME = "focus-cinema-pwa-v2";
 const STATIC_ASSETS = ["/", "/index.html", "/styles.css", "/app.js", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {

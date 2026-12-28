@@ -113,6 +113,7 @@
         user: state.user,
         clients: state.clients,
         vault: state.vault,
+        users: state.users,
         editors: state.editors,
         tasks: state.tasks,
         alerts: state.alerts,
@@ -231,11 +232,21 @@
       connectSSE();
       render();
     } catch (err) {
+      if (!state.token) {
+        render();
+        return;
+      }
       const cached = localStorage.getItem(CACHE_KEY);
       if (cached) {
         try {
           const c = JSON.parse(cached);
-          if (c.user) { Object.assign(state, c); state.syncLive = false; render(); return; }
+          if (c.user) {
+            Object.assign(state, c);
+            state.syncLive = false;
+            render();
+            setTimeout(() => { if (state.token && !state.syncLive) bootstrap(); }, 5000);
+            return;
+          }
         } catch (_) {}
       }
       state.token = "";
@@ -352,7 +363,7 @@
           </div>
         </div>
         <div class="topbar-right">
-          <div class="sync-pill"><span class="sync-dot ${state.syncLive ? "live" : ""}"></span><span class="sync-label">${state.syncLive ? "Live Cloud Sync" : "Offline Cache"}</span></div>
+          <button id="sync-reconnect-btn" class="sync-pill" style="cursor:pointer;" title="Click to reconnect live sync"><span class="sync-dot ${state.syncLive ? "live" : ""}"></span><span class="sync-label">${state.syncLive ? "Live Cloud Sync" : "Offline Cache (Tap to Sync)"}</span></button>
           <button id="toggle-salary-btn" class="btn ${state.showSalary ? "btn-dark" : "btn-ghost"} btn-sm">Salary</button>
           ${role !== "editor" ? `<button id="open-alerts-btn" class="btn btn-ghost btn-sm">Alerts (${unread})</button>` : ""}
           ${role === "main_admin" ? `<button id="open-ai-btn" class="btn btn-primary btn-sm">Focus AI</button>` : ""}
@@ -434,24 +445,6 @@
           </table>
         </div>
       </div>
-
-      ${advBookingsHtml}
-
-      <div class="card no-print">
-        <div class="card-head">
-          <h3>2-Month Income Comparison Calculator</h3>
-          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
-        </div>
-        <div class="form-grid">
-          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
-          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
-        </div>
-        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
-          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stA.billing)}</b><div class="muted">${inr(stA.collected)} coll &bull; ${inr(stA.pending)} pend</div></div>
-          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stB.billing)}</b><div class="muted">${inr(stB.collected)} coll &bull; ${inr(stB.pending)} pend</div></div>
-          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${inr(stA.billing + stB.billing)}</b><div class="muted">${inr(stA.collected + stB.collected)} coll &bull; ${inr(stA.pending + stB.pending)} pend</div></div>
-        </div>
-      </div>
     `;
   }
 
@@ -462,8 +455,13 @@
 
     const assignedToDo = scopedTasks.filter((t) => ["Assigned", "Editing Now", "In Review"].includes(t.status)).length;
     const totalEdited = scopedTasks.filter((t) => ["Completed", "Delivered"].includes(t.status)).length;
-    const thisMonthCount = scopedTasks.filter((t) => String(t.work_date).startsWith("2026-12")).length;
-    const lastMonthCount = scopedTasks.filter((t) => String(t.work_date).startsWith("2026-11")).length;
+    const nowD = new Date();
+    const todayISO = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, "0")}-${String(nowD.getDate()).padStart(2, "0")}`;
+    const thisMonthPrefix = todayISO.slice(0, 7);
+    const prevD = new Date(nowD.getFullYear(), nowD.getMonth() - 1, 1);
+    const lastMonthPrefix = `${prevD.getFullYear()}-${String(prevD.getMonth() + 1).padStart(2, "0")}`;
+    const thisMonthCount = scopedTasks.filter((t) => String(t.work_date).startsWith(thisMonthPrefix)).length;
+    const lastMonthCount = scopedTasks.filter((t) => String(t.work_date).startsWith(lastMonthPrefix)).length;
 
     const activeCards = scopedTasks.filter((t) => ["Assigned", "Editing Now", "In Review"].includes(t.status));
     const logRows = scopedTasks.filter((t) => {
@@ -488,8 +486,8 @@
       <div class="kpis">
         <div class="kpi-card"><small>Assigned To Do</small><b style="color:var(--accent);">${assignedToDo}</b></div>
         <div class="kpi-card"><small>Total Edited So Far</small><b style="color:var(--ok);">${totalEdited}</b></div>
-        <div class="kpi-card"><small>This Month (Dec)</small><b>${thisMonthCount}</b></div>
-        <div class="kpi-card"><small>Last Month (Nov)</small><b>${lastMonthCount}</b></div>
+        <div class="kpi-card"><small>This Month (${MONTHS_SHORT[nowD.getMonth()]})</small><b>${thisMonthCount}</b></div>
+        <div class="kpi-card"><small>Last Month (${MONTHS_SHORT[prevD.getMonth()]})</small><b>${lastMonthCount}</b></div>
       </div>
 
       ${isAdminOrMgr ? `
@@ -503,7 +501,7 @@
                 </div>
                 <div class="field"><label>Client Name</label><input id="ae-client" placeholder="e.g. Zoya Atelier" required></div>
                 <div class="field"><label>Work / Video Name</label><input id="ae-work" placeholder="e.g. Launch Reel 9:16" required></div>
-                <div class="field"><label>Date</label><input id="ae-date" type="date" value="2026-12-27"></div>
+                <div class="field"><label>Date</label><input id="ae-date" type="date" value="${todayISO}"></div>
               </div>
               <div class="field"><label>Notes / Instructions</label><input id="ae-notes" placeholder="LUT, music beat, aspect ratio..."></div>
               <button type="submit" class="btn btn-primary btn-sm">Assign Edit &amp; Sync</button>
@@ -589,24 +587,6 @@
               }).join("")}
             </tbody>
           </table>
-        </div>
-      </div>
-
-      ${advBookingsHtml}
-
-      <div class="card no-print">
-        <div class="card-head">
-          <h3>2-Month Income Comparison Calculator</h3>
-          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
-        </div>
-        <div class="form-grid">
-          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
-          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
-        </div>
-        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
-          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stA.billing)}</b><div class="muted">${inr(stA.collected)} coll &bull; ${inr(stA.pending)} pend</div></div>
-          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stB.billing)}</b><div class="muted">${inr(stB.collected)} coll &bull; ${inr(stB.pending)} pend</div></div>
-          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${inr(stA.billing + stB.billing)}</b><div class="muted">${inr(stA.collected + stB.collected)} coll &bull; ${inr(stA.pending + stB.pending)} pend</div></div>
         </div>
       </div>
     `;
@@ -794,24 +774,6 @@
           </table>
         </div>
       </div>
-
-      ${advBookingsHtml}
-
-      <div class="card no-print">
-        <div class="card-head">
-          <h3>2-Month Income Comparison Calculator</h3>
-          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
-        </div>
-        <div class="form-grid">
-          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
-          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
-        </div>
-        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
-          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stA.billing)}</b><div class="muted">${inr(stA.collected)} coll &bull; ${inr(stA.pending)} pend</div></div>
-          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stB.billing)}</b><div class="muted">${inr(stB.collected)} coll &bull; ${inr(stB.pending)} pend</div></div>
-          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${inr(stA.billing + stB.billing)}</b><div class="muted">${inr(stA.collected + stB.collected)} coll &bull; ${inr(stA.pending + stB.pending)} pend</div></div>
-        </div>
-      </div>
     `;
   }
 
@@ -862,24 +824,6 @@
           </table>
         </div>
       </div>
-
-      ${advBookingsHtml}
-
-      <div class="card no-print">
-        <div class="card-head">
-          <h3>2-Month Income Comparison Calculator</h3>
-          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
-        </div>
-        <div class="form-grid">
-          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
-          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
-        </div>
-        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
-          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stA.billing)}</b><div class="muted">${inr(stA.collected)} coll &bull; ${inr(stA.pending)} pend</div></div>
-          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stB.billing)}</b><div class="muted">${inr(stB.collected)} coll &bull; ${inr(stB.pending)} pend</div></div>
-          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${inr(stA.billing + stB.billing)}</b><div class="muted">${inr(stA.collected + stB.collected)} coll &bull; ${inr(stA.pending + stB.pending)} pend</div></div>
-        </div>
-      </div>
     `;
   }
 
@@ -912,30 +856,16 @@
                   <td>${esc(u.specialty)}</td>
                   <td>${u.active ? pill("Received").replace("Received", "Active") : pill("Pending").replace("Pending", "Suspended")}</td>
                   <td>
-                    ${u.id !== state.user.id ? `<button class="btn btn-danger btn-sm del-cred-btn" data-id="${esc(u.id)}">Remove</button>` : `<span class="muted">You</span>`}
+                    ${u.id !== state.user.id ? `
+                      <button class="btn btn-ghost btn-sm toggle-cred-btn" data-id="${esc(u.id)}" data-active="${u.active}">${u.active ? "Suspend" : "Activate"}</button>
+                      <button class="btn btn-ghost btn-sm reset-cred-btn" data-id="${esc(u.id)}">Reset Password</button>
+                      <button class="btn btn-danger btn-sm del-cred-btn" data-id="${esc(u.id)}">Remove</button>
+                    ` : `<span class="muted">You</span>`}
                   </td>
                 </tr>
               `).join("")}
             </tbody>
           </table>
-        </div>
-      </div>
-
-      ${advBookingsHtml}
-
-      <div class="card no-print">
-        <div class="card-head">
-          <h3>2-Month Income Comparison Calculator</h3>
-          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
-        </div>
-        <div class="form-grid">
-          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
-          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
-        </div>
-        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
-          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stA.billing)}</b><div class="muted">${inr(stA.collected)} coll &bull; ${inr(stA.pending)} pend</div></div>
-          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${inr(stB.billing)}</b><div class="muted">${inr(stB.collected)} coll &bull; ${inr(stB.pending)} pend</div></div>
-          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${inr(stA.billing + stB.billing)}</b><div class="muted">${inr(stA.collected + stB.collected)} coll &bull; ${inr(stA.pending + stB.pending)} pend</div></div>
         </div>
       </div>
     `;
@@ -1060,11 +990,15 @@
   function render() {
     if (!state.token || !state.user) { renderLogin(); return; }
     let body = "";
-    if (state.showSalary) body = renderSalaryView();
-    else if (state.user.role === "editor" || state.tab === "editors_work") body = renderEditorWorkspace();
-    else if (state.tab === "clients" && state.user.role === "main_admin") body = renderClientSheet();
-    else if (state.tab === "vault" && state.user.role === "main_admin") body = renderVault();
-    else if (state.tab === "credentials" && state.user.role === "main_admin") body = renderCredentials();
+    try {
+      if (state.showSalary) body = renderSalaryView();
+      else if (state.user.role === "editor" || state.tab === "editors_work") body = renderEditorWorkspace();
+      else if (state.tab === "clients" && state.user.role === "main_admin") body = renderClientSheet();
+      else if (state.tab === "vault" && state.user.role === "main_admin") body = renderVault();
+      else if (state.tab === "credentials" && state.user.role === "main_admin") body = renderCredentials();
+    } catch (err) {
+      body = `<div class="card"><h3>View Error</h3><p class="muted">${esc(err.message)}</p></div>`;
+    }
 
     appEl.innerHTML = `<div class="app-shell">${renderTopBar()}${renderMainTabs()}${body}</div>${renderDrawer()}`;
     bindEvents();
@@ -1073,6 +1007,7 @@
   function bindEvents() {
     const el = (id) => document.getElementById(id);
     if (el("logout-btn")) el("logout-btn").onclick = () => logout(false);
+    if (el("sync-reconnect-btn")) el("sync-reconnect-btn").onclick = () => { showToast("Reconnecting live sync..."); bootstrap(); };
     if (el("toggle-salary-btn")) el("toggle-salary-btn").onclick = () => { state.showSalary = !state.showSalary; render(); };
     if (el("back-from-salary")) el("back-from-salary").onclick = () => { state.showSalary = false; render(); };
     if (el("open-alerts-btn")) el("open-alerts-btn").onclick = () => { state.drawer = "alerts"; render(); };
@@ -1186,7 +1121,7 @@
         const y = state.filters.clientYear === "All" ? 2026 : Number(state.filters.clientYear);
         const res = await api("/api/clients", {
           method: "POST",
-          body: { shoot_month: m, shoot_year: y, client_name: "New Client", project_shoot: "Video Shoot", shoot_date: "2026-12-27", booking_date: "2026-12-27", location: "Mumbai", deliverables: "", fee: 0, advance: 0, payment_status: "Pending", shoot_status: "Scheduled", notes: "" },
+          body: { shoot_month: m, shoot_year: y, client_name: "New Client", project_shoot: "Video Shoot", shoot_date: new Date().toISOString().slice(0, 10), booking_date: new Date().toISOString().slice(0, 10), location: "Mumbai", deliverables: "", fee: 0, advance: 0, payment_status: "Pending", shoot_status: "Scheduled", notes: "" },
         });
         state.clients.unshift(res.client);
         showToast("Added new shoot row");
@@ -1296,15 +1231,51 @@
     if (el("cred-form")) {
       el("cred-form").onsubmit = async (e) => {
         e.preventDefault();
-        const res = await api("/api/credentials", { method: "POST", body: { name: el("cr-name").value, role: el("cr-role").value, specialty: el("cr-spec").value, passcode: el("cr-pass").value } });
-        state.users.push(res.user);
-        showToast(`Issued ${res.user.id} / ${res.issued_passcode}`);
-        render();
-        if (el("cr-out")) el("cr-out").innerHTML = `Issued: <b>${esc(res.user.id)}</b> &bull; Password: <b>${esc(res.issued_passcode)}</b>`;
+        try {
+          const res = await api("/api/credentials", { method: "POST", body: { name: el("cr-name").value, role: el("cr-role").value, specialty: el("cr-spec").value, passcode: el("cr-pass").value } });
+          state.users.push(res.user);
+          if (res.user.role === "editor" && !state.editors.some((x) => x.id === res.user.id)) state.editors.push(res.user);
+          showToast(`Issued ${res.user.id} / ${res.issued_passcode}`);
+          render();
+          if (el("cr-out")) el("cr-out").innerHTML = `Issued: <b>${esc(res.user.id)}</b> &bull; Password: <b>${esc(res.issued_passcode)}</b>`;
+        } catch (err) {
+          showToast(err.message);
+        }
       };
     }
+    document.querySelectorAll(".toggle-cred-btn").forEach((b) => {
+      b.onclick = async () => {
+        try {
+          const nextActive = b.dataset.active === "1" ? 0 : 1;
+          const res = await api(`/api/credentials/${b.dataset.id}`, { method: "PATCH", body: { active: nextActive } });
+          const ui = state.users.findIndex((u) => u.id === res.user.id);
+          if (ui >= 0) state.users[ui] = res.user;
+          const ei = state.editors.findIndex((e) => e.id === res.user.id);
+          if (ei >= 0) state.editors[ei] = res.user;
+          showToast(`${res.user.id} ${nextActive ? "activated" : "suspended"}`);
+          render();
+        } catch (err) { showToast(err.message); }
+      };
+    });
+    document.querySelectorAll(".reset-cred-btn").forEach((b) => {
+      b.onclick = async () => {
+        const np = prompt(`Enter new password for ${b.dataset.id}:`);
+        if (!np) return;
+        try {
+          await api(`/api/credentials/${b.dataset.id}`, { method: "PATCH", body: { passcode: np } });
+          showToast(`Password updated for ${b.dataset.id}`);
+        } catch (err) { showToast(err.message); }
+      };
+    });
     document.querySelectorAll(".del-cred-btn").forEach((b) => {
-      b.onclick = async () => { await api(`/api/credentials/${b.dataset.id}`, { method: "DELETE" }); state.users = state.users.filter((u) => u.id !== b.dataset.id); render(); };
+      b.onclick = async () => {
+        try {
+          await api(`/api/credentials/${b.dataset.id}`, { method: "DELETE" });
+          state.users = state.users.filter((u) => u.id !== b.dataset.id);
+          state.editors = state.editors.filter((e) => e.id !== b.dataset.id);
+          render();
+        } catch (err) { showToast(err.message); }
+      };
     });
 
     // Alerts drawer
