@@ -368,6 +368,11 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                     "salaries": [dict(r) for r in conn.execute("SELECT * FROM salaries").fetchall()],
                     "clients": [dict(r) for r in conn.execute("SELECT * FROM clients").fetchall()],
                     "pdf_vault": [dict(r) for r in conn.execute("SELECT * FROM pdf_vault").fetchall()],
+                    "leads": [dict(r) for r in conn.execute("SELECT * FROM leads").fetchall()],
+                    "app_settings": [dict(r) for r in conn.execute("SELECT * FROM app_settings").fetchall()],
+                    "client_folders": [dict(r) for r in conn.execute("SELECT * FROM client_folders").fetchall()],
+                    "folder_works": [dict(r) for r in conn.execute("SELECT * FROM folder_works").fetchall()],
+                    "security_vault": [dict(r) for r in conn.execute("SELECT * FROM security_vault").fetchall()],
                 }
             finally:
                 conn.close()
@@ -922,6 +927,36 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (c["id"], c["shoot_month"], c["shoot_year"], c["client_name"], c["project_shoot"], c["shoot_date"], c["booking_date"], c["location"], c["deliverables"], c["fee"], c["advance"], c["payment_status"], c["shoot_status"], c.get("bill_pdf_name", ""), c.get("bill_pdf_stored", ""), c["notes"], c["updated_at"]),
                     )
+                if "leads" in data:
+                    conn.execute("DELETE FROM leads")
+                    for l in data.get("leads", []):
+                        conn.execute(
+                            """INSERT INTO leads (id, firm_name, contact_person, area, whatsapp, instagram, website_details, status, notes, updated_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (l["id"], l["firm_name"], l.get("contact_person", ""), l.get("area", ""), l.get("whatsapp", ""), l.get("instagram", ""), l.get("website_details", ""), l.get("status", "New Lead"), l.get("notes", ""), l.get("updated_at", utc_now())),
+                        )
+                if "app_settings" in data:
+                    for st_row in data.get("app_settings", []):
+                        conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)", (st_row["key"], st_row["value"]))
+                if "client_folders" in data:
+                    conn.execute("DELETE FROM folder_works")
+                    conn.execute("DELETE FROM client_folders")
+                    for f in data.get("client_folders", []):
+                        conn.execute("INSERT INTO client_folders (id, name, subtitle, created_at) VALUES (?, ?, ?, ?)", (f["id"], f["name"], f.get("subtitle", ""), f.get("created_at", utc_now())))
+                    for w in data.get("folder_works", []):
+                        conn.execute(
+                            """INSERT INTO folder_works (id, folder_id, work_date, work_month, work_year, title, deliverable, sample_url, status, notes, updated_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (w["id"], w["folder_id"], w["work_date"], w["work_month"], w["work_year"], w["title"], w.get("deliverable", ""), w.get("sample_url", ""), w.get("status", "In Progress"), w.get("notes", ""), w.get("updated_at", utc_now())),
+                        )
+                if "security_vault" in data:
+                    conn.execute("DELETE FROM security_vault")
+                    for sv in data.get("security_vault", []):
+                        conn.execute(
+                            """INSERT INTO security_vault (id, title, category, email_username, secret_password, phone_number, domain_tool, notes, updated_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (sv["id"], sv["title"], sv.get("category", "Website"), sv.get("email_username", ""), sv.get("secret_password", ""), sv.get("phone_number", ""), sv.get("domain_tool", ""), sv.get("notes", ""), sv.get("updated_at", utc_now())),
+                        )
                 conn.commit()
             except Exception as exc:
                 conn.rollback()

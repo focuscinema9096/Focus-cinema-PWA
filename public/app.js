@@ -660,7 +660,7 @@
                     </td>
                     <td>${esc(t.notes)}</td>
                     <td>
-                      ${isAdminOrMgr ? `<button class="btn btn-danger btn-sm del-edit-btn" data-id="${t.id}">Delete</button>` : `<button class="btn btn-ghost btn-sm wf-btn" data-id="${t.id}" data-st="Completed">Complete</button>`}
+                      ${isAdminOrMgr ? `<button class="btn btn-danger btn-sm del-edit-btn" data-id="${t.id}">Delete</button>` : (["Completed", "Delivered"].includes(t.status) ? `<span class="pill pill-completed">Done</span>` : `<button class="btn btn-ghost btn-sm wf-btn" data-id="${t.id}" data-st="Completed">Complete</button>`)}
                     </td>
                   </tr>
                 `;
