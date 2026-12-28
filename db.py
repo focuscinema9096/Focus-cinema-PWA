@@ -173,6 +173,18 @@ def init_db() -> None:
             notes TEXT DEFAULT '',
             updated_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS security_vault (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'Website',
+            email_username TEXT DEFAULT '',
+            secret_password TEXT DEFAULT '',
+            phone_number TEXT DEFAULT '',
+            domain_tool TEXT DEFAULT '',
+            notes TEXT DEFAULT '',
+            updated_at TEXT NOT NULL
+        );
         """
     )
 

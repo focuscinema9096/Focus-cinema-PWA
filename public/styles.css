@@ -395,6 +395,33 @@ tr:hover td { background: #FAF8F5; }
 .muted { color: var(--muted); font-size: 12.5px; }
 .hidden { display: none !important; }
 
+/* Privacy Amount Masking (Hover to Reveal) */
+.amt-mask {
+  position: relative;
+  display: inline-block;
+  cursor: pointer;
+}
+.amt-mask .amt-fake {
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.amt-mask .amt-real {
+  display: none;
+}
+.amt-mask:hover .amt-fake {
+  display: none;
+}
+.amt-mask:hover .amt-real {
+  display: inline;
+}
+.amt-blur-inp {
+  filter: blur(6px);
+  transition: filter 0.15s ease;
+}
+.amt-blur-inp:hover, .amt-blur-inp:focus {
+  filter: none;
+}
+
 @media print {
   .topbar, .tabs, .no-print { display: none !important; }
   body { background: #fff; }

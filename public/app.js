@@ -12,8 +12,9 @@
     token: localStorage.getItem(TOKEN_KEY) || "",
     loginTab: "editor",
     user: null,
-    tab: "editors_work",
+    tab: "home",
     showSalary: false,
+    hideAmounts: true,
     drawer: null, // null | 'alerts' | 'focus_ai' | 'backup'
     syncLive: false,
     deferredPrompt: null,
@@ -21,6 +22,7 @@
     leads: [],
     folders: [],
     folder_works: [],
+    security_vault: [],
     lead_template: "Hi {name}, Focus Cinema here! We help real estate brands in {area} with cinematic drone walkthroughs & high-converting property reels. Would love to share our portfolio & monthly packages!",
     vault: [],
     users: [],
@@ -45,6 +47,8 @@
       selectedFolderId: null,
       folderMonth: "All",
       folderYear: "All",
+      securityCat: "All",
+      securityQuery: "",
       vaultCat: "All Packages",
       vaultQuery: "",
       cmpA: "11-2026",
@@ -75,6 +79,12 @@
 
   function inr(num) {
     return "₹" + Number(num || 0).toLocaleString("en-IN");
+  }
+
+  function privInr(num) {
+    const formatted = inr(num);
+    if (!state.hideAmounts || state.user?.role !== "main_admin") return formatted;
+    return `<span class="amt-mask" title="Hover to reveal"><span class="amt-fake">₹••••</span><span class="amt-real">${formatted}</span></span>`;
   }
 
   function formatINDate(iso) {
@@ -227,6 +237,13 @@
         if (i >= 0) state.folder_works[i] = work; else state.folder_works.unshift(work);
       }
     });
+    onEv("security_updated", ({ action, item, id }) => {
+      if (action === "delete") state.security_vault = state.security_vault.filter((s) => s.id !== id);
+      else if (item) {
+        const i = state.security_vault.findIndex((s) => s.id === item.id);
+        if (i >= 0) state.security_vault[i] = item; else state.security_vault.unshift(item);
+      }
+    });
     onEv("vault_updated", ({ action, item, id }) => {
       if (action === "delete") state.vault = state.vault.filter((v) => v.id !== id);
       else if (item) state.vault.unshift(item);
@@ -259,6 +276,7 @@
       if (data.lead_template) state.lead_template = data.lead_template;
       state.folders = data.folders || [];
       state.folder_works = data.folder_works || [];
+      state.security_vault = data.security_vault || [];
       if (state.folders.length && !state.filters.selectedFolderId) state.filters.selectedFolderId = state.folders[0].id;
       state.vault = data.vault || [];
       state.users = data.users || [];
@@ -267,7 +285,7 @@
       state.alerts = data.alerts || [];
       state.salaries = data.salaries || [];
       state.showSalary = false;
-      state.tab = state.user.role === "main_admin" ? "clients" : "editors_work";
+      state.tab = state.user.role === "main_admin" ? "home" : "editors_work";
       saveOfflineCache();
       connectSSE();
       render();
@@ -393,6 +411,7 @@
     return `
       <header class="topbar">
         <div class="topbar-left">
+          ${role === "main_admin" ? `<button id="open-menu-btn" class="btn btn-ghost btn-sm" title="Menu &amp; Security Vault" style="padding:8px 10px;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>` : ""}
           <img src="/icon.svg" alt="Focus Cinema" style="width:36px;height:36px;border-radius:10px;">
           <div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -405,6 +424,7 @@
         <div class="topbar-right">
           <button id="sync-reconnect-btn" class="sync-pill" style="cursor:pointer;" title="Click to reconnect live sync"><span class="sync-dot ${state.syncLive ? "live" : ""}"></span><span class="sync-label">${state.syncLive ? "Live Cloud Sync" : "Offline Cache (Tap to Sync)"}</span></button>
           <button id="toggle-salary-btn" class="btn ${state.showSalary ? "btn-dark" : "btn-ghost"} btn-sm">Salary</button>
+          ${role === "main_admin" ? `<button id="toggle-amt-eye-btn" class="btn ${state.hideAmounts ? "btn-ghost" : "btn-dark"} btn-sm" title="${state.hideAmounts ? "Show All Amounts" : "Hide All Amounts"}">${state.hideAmounts ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>` : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`}</button>` : ""}
           ${role !== "editor" ? `<button id="open-alerts-btn" class="btn btn-ghost btn-sm">Alerts (${unread})</button>` : ""}
           ${role === "main_admin" ? `<button id="open-ai-btn" class="btn btn-primary btn-sm">Focus AI</button>` : ""}
           ${role === "main_admin" ? `<button id="open-backup-btn" class="btn btn-ghost btn-sm">Backup / Restore</button>` : ""}
@@ -419,6 +439,7 @@
     if (state.showSalary) return "";
     if (state.user.role === "main_admin") {
       const items = [
+        ["home", "Home"],
         ["clients", "Client & Shoots Sheet"],
         ["folders", "Client Folders"],
         ["leads", "Client Leads & Outreach"],
@@ -485,6 +506,24 @@
               }).join("") : `<tr><td colspan="7" class="muted">No salary entries found.</td></tr>`}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      ${advBookingsHtml}
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>2-Month Income Comparison Calculator</h3>
+          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+        </div>
+        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
+          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stA.billing)}</b><div class="muted">${privInr(stA.collected)} coll &bull; ${privInr(stA.pending)} pend</div></div>
+          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stB.billing)}</b><div class="muted">${privInr(stB.collected)} coll &bull; ${privInr(stB.pending)} pend</div></div>
+          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${privInr(stA.billing + stB.billing)}</b><div class="muted">${privInr(stA.collected + stB.collected)} coll &bull; ${privInr(stA.pending + stB.pending)} pend</div></div>
         </div>
       </div>
     `;
@@ -631,6 +670,107 @@
           </table>
         </div>
       </div>
+
+      ${advBookingsHtml}
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>2-Month Income Comparison Calculator</h3>
+          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+        </div>
+        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
+          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stA.billing)}</b><div class="muted">${privInr(stA.collected)} coll &bull; ${privInr(stA.pending)} pend</div></div>
+          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stB.billing)}</b><div class="muted">${privInr(stB.collected)} coll &bull; ${privInr(stB.pending)} pend</div></div>
+          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${privInr(stA.billing + stB.billing)}</b><div class="muted">${privInr(stA.collected + stB.collected)} coll &bull; ${privInr(stA.pending + stB.pending)} pend</div></div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderHome() {
+    const nowD = new Date();
+    const curM = nowD.getMonth() + 1;
+    const curY = nowD.getFullYear();
+    const curPrefix = `${curY}-${String(curM).padStart(2, "0")}`;
+    const todayISO = `${curPrefix}-${String(nowD.getDate()).padStart(2, "0")}`;
+
+    const monthClients = state.clients.filter((c) => c.shoot_month === curM && c.shoot_year === curY);
+    const monthEdits = state.tasks.filter((t) => String(t.work_date).startsWith(curPrefix));
+    const completedEdits = state.tasks.filter((t) => ["Completed", "Delivered"].includes(t.status));
+    const upcomingShoots = state.clients
+      .filter((c) => c.shoot_status === "Scheduled")
+      .sort((a, b) => String(a.shoot_date || "9999-12-31").localeCompare(String(b.shoot_date || "9999-12-31")));
+
+    const daysBadge = (iso) => {
+      if (!iso) return "Date TBD";
+      const diff = Math.round((new Date(iso + "T00:00:00") - new Date(todayISO + "T00:00:00")) / 86400000);
+      if (diff === 0) return "TODAY";
+      if (diff > 0) return `In ${diff} day${diff === 1 ? "" : "s"}`;
+      return `${Math.abs(diff)}d ago`;
+    };
+
+    return `
+      <div class="kpis">
+        <div class="kpi-card"><small>Clients / Shoots This Month (${MONTHS_SHORT[curM - 1]})</small><b>${monthClients.length}</b></div>
+        <div class="kpi-card"><small>Video Edits This Month</small><b>${monthEdits.length}</b></div>
+        <div class="kpi-card"><small>Completed / Delivered Edits</small><b style="color:var(--ok);">${completedEdits.length} / ${state.tasks.length}</b></div>
+        <div class="kpi-card"><small>Upcoming Scheduled Shoots</small><b style="color:var(--accent);">${upcomingShoots.length}</b></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <h3>Editor Updates &amp; Live Progress</h3>
+            <button class="btn btn-ghost btn-sm" data-tab="editors_work">Open Editors &rarr;</button>
+          </div>
+          <div class="task-list">
+            ${state.alerts.slice(0, 4).map((a) => `
+              <div class="alert-item ${a.is_read ? "" : "unread"}">
+                <div style="font-weight:600;">${esc(a.message)}</div>
+                <div class="mono muted" style="font-size:11px;margin-top:3px;">${formatINDate(a.created_at)}</div>
+              </div>
+            `).join("")}
+            ${state.tasks.slice(0, 5).map((t) => {
+              const ed = state.editors.find((e) => e.id === t.editor_id);
+              return `
+                <div style="padding:10px 12px;border-radius:14px;background:#fff;border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <div>
+                    <div style="font-weight:600;font-size:13.5px;">${esc(t.work_title)}</div>
+                    <div class="muted">${esc(ed ? ed.name : t.editor_id)} &bull; ${esc(t.client_name)} &bull; ${formatINDate(t.work_date)}</div>
+                  </div>
+                  ${pill(t.status)}
+                </div>
+              `;
+            }).join("")}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Upcoming Shoots &amp; Advance Bookings</h3>
+            <button class="btn btn-ghost btn-sm" data-tab="clients">Open Client Sheet &rarr;</button>
+          </div>
+          <div class="task-list">
+            ${upcomingShoots.length ? upcomingShoots.map((c) => `
+              <div style="padding:12px 14px;border-radius:14px;background:${c.payment_status === "Advance" ? "#FFFBEB" : "#fff"};border:1px solid ${c.payment_status === "Advance" ? "#F59E0B" : "var(--border)"};display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                <div>
+                  <div style="font-weight:700;font-size:14px;">${esc(c.client_name)}</div>
+                  <div class="muted">${esc(c.project_shoot)} &bull; ${esc(c.location || "TBD")}</div>
+                  <div class="mono" style="font-size:11.5px;color:#B91C1C;margin-top:2px;">${formatINDate(c.shoot_date)}</div>
+                </div>
+                <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+                  <span class="pill ${c.payment_status === "Advance" ? "pill-advance" : "pill-scheduled"}">${daysBadge(c.shoot_date)}</span>
+                  <span class="muted" style="font-size:11px;">${c.payment_status === "Advance" ? "Advance Booked" : esc(c.shoot_status)}</span>
+                </div>
+              </div>
+            `).join("") : `<div class="muted">No upcoming scheduled shoots.</div>`}
+          </div>
+        </div>
+      </div>
     `;
   }
 
@@ -705,7 +845,7 @@
             <h3 style="color:#92400E;">Upcoming Advance Bookings (${advBookings.length})</h3>
             <div class="muted" style="color:#78350F;">Shoots with advance payment received &amp; status still Scheduled</div>
           </div>
-          <span class="pill pill-advance">${inr(advBookings.reduce((s, c) => s + Number(c.advance || 0), 0))} Advance Received</span>
+          <span class="pill pill-advance">${privInr(advBookings.reduce((s, c) => s + Number(c.advance || 0), 0))} Advance Received</span>
         </div>
         <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));">
           ${advBookings.length ? advBookings.map((c) => `
@@ -717,8 +857,8 @@
               <div style="font-weight:700;font-size:14.5px;">${esc(c.client_name)}</div>
               <div class="muted">${esc(c.project_shoot)} &bull; ${esc(c.location || "TBD")}</div>
               <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-top:2px;">
-                <span>Adv: <b style="color:var(--ok);">${inr(c.advance)}</b></span>
-                <span>Bal: <b style="color:var(--accent);">${inr(rowPending(c))}</b></span>
+                <span>Adv: <b style="color:var(--ok);">${privInr(c.advance)}</b></span>
+                <span>Bal: <b style="color:var(--accent);">${privInr(rowPending(c))}</b></span>
               </div>
               <button class="btn btn-dark btn-sm mark-shot-done-btn" data-id="${c.id}" style="margin-top:4px;">Mark Shot Done</button>
             </div>
@@ -730,16 +870,16 @@
     return `
       <div class="kpis">
         <div class="kpi-card"><small>Shoots Count (${state.filters.clientYear === "All" ? "All Time" : state.filters.clientYear})</small><b>${rows.length}</b></div>
-        <div class="kpi-card"><small>Total Billing</small><b>${inr(totalBilling)}</b></div>
-        <div class="kpi-card"><small>Advance / Collected</small><b style="color:var(--ok);">${inr(totalCollected)}</b></div>
-        <div class="kpi-card"><small>Pending Balance</small><b style="color:var(--accent);">${inr(totalPending)}</b></div>
+        <div class="kpi-card"><small>Total Billing</small><b>${privInr(totalBilling)}</b></div>
+        <div class="kpi-card"><small>Advance / Collected</small><b style="color:var(--ok);">${privInr(totalCollected)}</b></div>
+        <div class="kpi-card"><small>Pending Balance</small><b style="color:var(--accent);">${privInr(totalPending)}</b></div>
         <div class="kpi-card"><small>Delivered</small><b>${delivered} / ${rows.length}</b></div>
       </div>
 
       <div class="profiles-bar no-print">
         <span class="mono muted" style="font-size:11px;font-weight:700;">YEAR SEGREGATION:</span>
-        <button class="profile-chip ${state.filters.clientYear === "All" ? "active" : ""}" data-cyear="All">All Years (${state.clients.length} &bull; ${inr(state.clients.reduce((s, c) => s + Number(c.fee || 0), 0))})</button>
-        ${yearSummary.map((ys) => `<button class="profile-chip ${state.filters.clientYear === ys.y ? "active" : ""}" data-cyear="${ys.y}">${ys.y} (${ys.count} shoots &bull; ${inr(ys.bill)})</button>`).join("")}
+        <button class="profile-chip ${state.filters.clientYear === "All" ? "active" : ""}" data-cyear="All">All Years (${state.clients.length} &bull; ${privInr(state.clients.reduce((s, c) => s + Number(c.fee || 0), 0))})</button>
+        ${yearSummary.map((ys) => `<button class="profile-chip ${state.filters.clientYear === ys.y ? "active" : ""}" data-cyear="${ys.y}">${ys.y} (${ys.count} shoots &bull; ${privInr(ys.bill)})</button>`).join("")}
       </div>
 
       <div class="card">
@@ -788,9 +928,9 @@
                   <td><input class="c-inl mono" data-id="${c.id}" data-f="booking_date" type="date" value="${esc(c.booking_date || "")}" style="width:130px;padding:4px 6px;"></td>
                   <td><input class="c-inl" data-id="${c.id}" data-f="location" value="${esc(c.location)}" style="min-width:110px;padding:5px 7px;"></td>
                   <td><input class="c-inl" data-id="${c.id}" data-f="deliverables" value="${esc(c.deliverables)}" style="min-width:120px;padding:5px 7px;"></td>
-                  <td><input class="c-inl" data-id="${c.id}" data-f="fee" type="number" value="${c.fee}" style="width:85px;padding:5px 7px;"></td>
-                  <td><input class="c-inl" data-id="${c.id}" data-f="advance" type="number" value="${c.advance}" style="width:85px;padding:5px 7px;"></td>
-                  <td><b>${inr(rowPending(c))}</b></td>
+                  <td><input class="c-inl ${state.hideAmounts ? "amt-blur-inp" : ""}" data-id="${c.id}" data-f="fee" type="number" value="${c.fee}" style="width:85px;padding:5px 7px;"></td>
+                  <td><input class="c-inl ${state.hideAmounts ? "amt-blur-inp" : ""}" data-id="${c.id}" data-f="advance" type="number" value="${c.advance}" style="width:85px;padding:5px 7px;"></td>
+                  <td><b>${privInr(rowPending(c))}</b></td>
                   <td>
                     <select class="c-inl pill ${c.payment_status === "Paid" ? "pill-paid" : c.payment_status === "Advance" ? "pill-advance" : "pill-pending"}" data-id="${c.id}" data-f="payment_status" style="width:auto;padding:5px 8px;">
                       ${["Paid", "Advance", "Pending"].map((s) => `<option ${c.payment_status === s ? "selected" : ""}>${s}</option>`).join("")}
@@ -814,6 +954,24 @@
               `).join("")}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      ${advBookingsHtml}
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>2-Month Income Comparison Calculator</h3>
+          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+        </div>
+        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
+          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stA.billing)}</b><div class="muted">${privInr(stA.collected)} coll &bull; ${privInr(stA.pending)} pend</div></div>
+          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stB.billing)}</b><div class="muted">${privInr(stB.collected)} coll &bull; ${privInr(stB.pending)} pend</div></div>
+          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${privInr(stA.billing + stB.billing)}</b><div class="muted">${privInr(stA.collected + stB.collected)} coll &bull; ${privInr(stA.pending + stB.pending)} pend</div></div>
         </div>
       </div>
     `;
@@ -1015,6 +1173,24 @@
           </table>
         </div>
       </div>
+
+      ${advBookingsHtml}
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>2-Month Income Comparison Calculator</h3>
+          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+        </div>
+        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
+          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stA.billing)}</b><div class="muted">${privInr(stA.collected)} coll &bull; ${privInr(stA.pending)} pend</div></div>
+          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stB.billing)}</b><div class="muted">${privInr(stB.collected)} coll &bull; ${privInr(stB.pending)} pend</div></div>
+          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${privInr(stA.billing + stB.billing)}</b><div class="muted">${privInr(stA.collected + stB.collected)} coll &bull; ${privInr(stA.pending + stB.pending)} pend</div></div>
+        </div>
+      </div>
     `;
   }
 
@@ -1065,6 +1241,24 @@
           </table>
         </div>
       </div>
+
+      ${advBookingsHtml}
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>2-Month Income Comparison Calculator</h3>
+          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+        </div>
+        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
+          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stA.billing)}</b><div class="muted">${privInr(stA.collected)} coll &bull; ${privInr(stA.pending)} pend</div></div>
+          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stB.billing)}</b><div class="muted">${privInr(stB.collected)} coll &bull; ${privInr(stB.pending)} pend</div></div>
+          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${privInr(stA.billing + stB.billing)}</b><div class="muted">${privInr(stA.collected + stB.collected)} coll &bull; ${privInr(stA.pending + stB.pending)} pend</div></div>
+        </div>
+      </div>
     `;
   }
 
@@ -1110,11 +1304,128 @@
           </table>
         </div>
       </div>
+
+      ${advBookingsHtml}
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>2-Month Income Comparison Calculator</h3>
+          <button id="cmp-reset" class="btn btn-ghost btn-sm">Reset</button>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Month 1 + Year 1</label><select id="cmp-a">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpA === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+          <div class="field"><label>Month 2 + Year 2</label><select id="cmp-b">${years.flatMap((y) => MONTHS.map((m, i) => `<option value="${i + 1}-${y}" ${state.filters.cmpB === `${i + 1}-${y}` ? "selected" : ""}>${m} ${y}</option>`)).join("")}</select></div>
+        </div>
+        <div class="kpis" style="margin-top:10px;margin-bottom:0;">
+          <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stA.billing)}</b><div class="muted">${privInr(stA.collected)} coll &bull; ${privInr(stA.pending)} pend</div></div>
+          <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stB.billing)}</b><div class="muted">${privInr(stB.collected)} coll &bull; ${privInr(stB.pending)} pend</div></div>
+          <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${privInr(stA.billing + stB.billing)}</b><div class="muted">${privInr(stA.collected + stB.collected)} coll &bull; ${privInr(stA.pending + stB.pending)} pend</div></div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSecurityVault() {
+    const cats = ["All", "Website", "Software", "Domain & Email", "Client Info", "AI & Tools", "Other"];
+    const q = state.filters.securityQuery.toLowerCase();
+    const rows = state.security_vault.filter((s) => {
+      if (state.filters.securityCat !== "All" && s.category !== state.filters.securityCat) return false;
+      if (q && !`${s.title} ${s.category} ${s.email_username} ${s.phone_number} ${s.domain_tool} ${s.notes}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    return `
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Security &amp; Passwords Vault (Main Admin Only)</h3>
+            <div class="muted">Store website passwords, domain emails, phone numbers, AI tools used &amp; confidential client info</div>
+          </div>
+        </div>
+        <form id="sec-add-form">
+          <div class="form-grid">
+            <div class="field"><label>Title / Service</label><input id="sec-title" placeholder="e.g. GoDaddy Domain / Focus Website" required></div>
+            <div class="field"><label>Category</label><select id="sec-cat">${cats.slice(1).map((c) => `<option>${c}</option>`).join("")}</select></div>
+            <div class="field"><label>Email / Username</label><input id="sec-email" placeholder="focuscinema@gmail.com"></div>
+            <div class="field"><label>Password / Secret</label><input id="sec-pass" placeholder="Secret password"></div>
+            <div class="field"><label>Call / Phone Number</label><input id="sec-phone" placeholder="+91 ..."></div>
+            <div class="field"><label>Domain / URL / AI Used</label><input id="sec-dom" placeholder="e.g. focuscinemaa.com / Gemini"></div>
+          </div>
+          <div class="field"><label>Notes</label><input id="sec-notes" placeholder="Recovery details, hosting notes..."></div>
+          <button type="submit" class="btn btn-primary btn-sm">+ Save to Security Vault</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Saved Credentials &amp; Domain Records (${rows.length})</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="fs-q" placeholder="Search secrets..." value="${esc(state.filters.securityQuery)}" style="width:180px;">
+            <select id="fs-cat" style="width:auto;">${cats.map((c) => `<option ${state.filters.securityCat === c ? "selected" : ""}>${c}</option>`).join("")}</select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>#</th><th>Title</th><th>Category</th><th>Email / ID</th><th>Password (Hover to Reveal)</th><th>Phone</th><th>Domain / AI Used</th><th>Notes</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${rows.length ? rows.map((s, idx) => `
+                <tr>
+                  <td>${idx + 1}</td>
+                  <td><b>${esc(s.title)}</b></td>
+                  <td><span class="pill pill-editing">${esc(s.category)}</span></td>
+                  <td class="mono">${esc(s.email_username || "—")}</td>
+                  <td class="mono">
+                    <span class="amt-mask" title="Hover to reveal"><span class="amt-fake">••••••••</span><span class="amt-real"><b>${esc(s.secret_password || "—")}</b></span></span>
+                  </td>
+                  <td class="mono">${esc(s.phone_number || "—")}</td>
+                  <td>${esc(s.domain_tool || "—")}</td>
+                  <td>${esc(s.notes || "—")}</td>
+                  <td style="white-space:nowrap;">
+                    <button class="btn btn-ghost btn-sm copy-sec-btn" data-pw="${esc(s.secret_password || "")}">Copy PW</button>
+                    <button class="btn btn-danger btn-sm del-sec-btn" data-id="${s.id}">Del</button>
+                  </td>
+                </tr>
+              `).join("") : `<tr><td colspan="9" class="muted">No saved credentials yet. Add your domain, website, or client secrets above.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
     `;
   }
 
   function renderDrawer() {
     if (!state.drawer) return "";
+    if (state.drawer === "menu") {
+      const navItems = [
+        ["home", "Home Dashboard"],
+        ["security", "Security & Passwords"],
+        ["clients", "Client & Shoots Sheet"],
+        ["folders", "Client Folders"],
+        ["leads", "Client Leads & Outreach"],
+        ["vault", "Packages & Quotations PDF Vault"],
+        ["editors_work", "Editors & Assignments"],
+        ["credentials", "Logins & Credentials"],
+      ];
+      return `
+        <div class="drawer-backdrop" id="drawer-bg" style="justify-content:flex-start;">
+          <div class="drawer-panel" style="max-width:340px;">
+            <div class="card-head">
+              <h3>Studio Menu</h3>
+              <button class="btn btn-ghost btn-sm" id="close-drawer">Close</button>
+            </div>
+            <div style="display:grid;gap:8px;">
+              ${navItems.map(([id, lbl]) => `
+                <button class="btn ${state.tab === id && !state.showSalary ? "btn-dark" : "btn-ghost"} menu-nav-btn" data-mtab="${id}" style="justify-content:flex-start;">
+                  ${id === "security" ? "🔒 " : ""}${lbl}
+                </button>
+              `).join("")}
+              <button class="btn ${state.showSalary ? "btn-dark" : "btn-ghost"}" id="menu-salary-btn" style="justify-content:flex-start;">Monthly Salary Payouts</button>
+              <button class="btn btn-ghost" id="menu-ai-btn" style="justify-content:flex-start;">Focus AI (Full Control)</button>
+              <button class="btn btn-ghost" id="menu-backup-btn" style="justify-content:flex-start;">Backup / Restore JSON</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
     if (state.drawer === "alerts") {
       return `
         <div class="drawer-backdrop" id="drawer-bg">
@@ -1182,9 +1493,37 @@
 
   async function runFocusAI(cmd) {
     state.aiLog.push({ role: "user", text: cmd });
-    const lower = cmd.toLowerCase();
+    const lower = cmd.toLowerCase().trim();
+    const todayISO = new Date().toISOString().slice(0, 10);
     try {
-      if (lower.startsWith("open vault")) {
+      if (lower.includes("hide amount")) {
+        state.hideAmounts = true;
+        state.aiLog.push({ role: "ai", text: "Amounts hidden (hover or click Eye icon to reveal)." });
+      } else if (lower.includes("show amount")) {
+        state.hideAmounts = false;
+        state.aiLog.push({ role: "ai", text: "All amounts are now visible." });
+      } else if (lower.startsWith("open home")) {
+        state.tab = "home"; state.showSalary = false;
+        state.aiLog.push({ role: "ai", text: "Opened Home Dashboard." });
+      } else if (lower.startsWith("open security") || lower.startsWith("open password")) {
+        state.tab = "security"; state.showSalary = false;
+        state.aiLog.push({ role: "ai", text: "Opened Security & Passwords Vault." });
+      } else if (lower.startsWith("open folder")) {
+        state.tab = "folders"; state.showSalary = false;
+        state.aiLog.push({ role: "ai", text: "Opened Client Folders." });
+      } else if (lower.startsWith("open lead")) {
+        state.tab = "leads"; state.showSalary = false;
+        state.aiLog.push({ role: "ai", text: "Opened Client Leads & Outreach." });
+      } else if (lower.startsWith("open editor")) {
+        state.tab = "editors_work"; state.showSalary = false;
+        state.aiLog.push({ role: "ai", text: "Opened Editors & Assignments." });
+      } else if (lower.startsWith("open credential") || lower.startsWith("open login")) {
+        state.tab = "credentials"; state.showSalary = false;
+        state.aiLog.push({ role: "ai", text: "Opened Logins & Credentials." });
+      } else if (lower.startsWith("open salary")) {
+        state.showSalary = true;
+        state.aiLog.push({ role: "ai", text: "Opened Monthly Salary Payouts." });
+      } else if (lower.startsWith("open vault")) {
         const cat = VAULT_CATS.find((c) => lower.includes(c.toLowerCase())) || "All Packages";
         state.tab = "vault"; state.showSalary = false; state.filters.vaultCat = cat;
         state.aiLog.push({ role: "ai", text: `Opened Packages & Quotations PDF Vault (${cat}).` });
@@ -1195,7 +1534,7 @@
         const feeM = cmd.match(/fee\s+(\d+)/i);
         const dateM = cmd.match(/(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4})/);
         const namePart = cmd.replace(/add client/i, "").replace(/fee\s+\d+/i, "").replace(/shoot\s+\S+/i, "").trim() || "New Client";
-        const iso = dateM ? parseINDateToISO(dateM[1]) : "2026-12-27";
+        const iso = dateM ? parseINDateToISO(dateM[1]) : todayISO;
         const m = Number(iso.slice(5, 7)) || 12;
         const y = Number(iso.slice(0, 4)) || 2026;
         const res = await api("/api/clients", {
@@ -1204,24 +1543,64 @@
         });
         state.clients.unshift(res.client);
         state.aiLog.push({ role: "ai", text: `Added client '${res.client.client_name}' (${inr(res.client.fee)}) on ${formatINDate(iso)}.` });
+      } else if (lower.startsWith("update client")) {
+        const m = cmd.match(/update client\s+(.+?)\s+(status|payment|fee|advance)\s+(.+)$/i);
+        if (!m) throw new Error("Format: Update client <Name> <status|payment|fee|advance> <Value>");
+        const target = state.clients.find((c) => c.client_name.toLowerCase().includes(m[1].trim().toLowerCase()));
+        if (!target) throw new Error(`Client '${m[1]}' not found.`);
+        const fieldMap = { status: "shoot_status", payment: "payment_status", fee: "fee", advance: "advance" };
+        const f = fieldMap[m[2].toLowerCase()];
+        const val = (f === "fee" || f === "advance") ? Number(m[3].trim()) : m[3].trim();
+        const res = await api(`/api/clients/${target.id}`, { method: "PATCH", body: { [f]: val } });
+        const idx = state.clients.findIndex((c) => c.id === res.client.id);
+        if (idx >= 0) state.clients[idx] = res.client;
+        state.aiLog.push({ role: "ai", text: `Updated '${target.client_name}' ${f} -> ${val}.` });
+      } else if (lower.startsWith("create folder")) {
+        const name = cmd.replace(/create folder/i, "").trim();
+        const res = await api("/api/folders", { method: "POST", body: { name } });
+        state.folders.push(res.folder);
+        state.filters.selectedFolderId = res.folder.id;
+        state.aiLog.push({ role: "ai", text: `Created folder '${res.folder.name}'.` });
+      } else if (lower.startsWith("add work")) {
+        const m = cmd.match(/add work\s+(.+?)\s+to folder\s+(.+)$/i);
+        if (!m) throw new Error("Format: Add work <Title> to folder <Folder Name>");
+        const folder = state.folders.find((f) => f.name.toLowerCase().includes(m[2].trim().toLowerCase()));
+        if (!folder) throw new Error(`Folder '${m[2]}' not found.`);
+        const res = await api(`/api/folders/${folder.id}/works`, { method: "POST", body: { title: m[1].trim(), work_date: todayISO } });
+        state.folder_works.unshift(res.work);
+        state.aiLog.push({ role: "ai", text: `Added '${res.work.title}' to folder '${folder.name}'.` });
+      } else if (lower.startsWith("add lead")) {
+        const phoneM = cmd.match(/phone\s+([+\d\s-]+)/i);
+        const areaM = cmd.match(/area\s+(.+)$/i);
+        const firm = cmd.replace(/add lead/i, "").replace(/phone\s+[+\d\s-]+/i, "").replace(/area\s+.+$/i, "").trim() || "New Lead";
+        const res = await api("/api/leads", { method: "POST", body: { firm_name: firm, whatsapp: phoneM ? phoneM[1].trim() : "", area: areaM ? areaM[1].trim() : "Vasai" } });
+        state.leads.push(res.lead);
+        state.aiLog.push({ role: "ai", text: `Added lead '${res.lead.firm_name}'.` });
+      } else if (lower.startsWith("set pitch")) {
+        const tpl = cmd.replace(/set pitch/i, "").trim();
+        const res = await api("/api/leads/template", { method: "PUT", body: { template: tpl } });
+        state.lead_template = res.lead_template;
+        state.aiLog.push({ role: "ai", text: "Updated WhatsApp Auto-Message pitch template." });
       } else if (lower.startsWith("assign edit")) {
-        const m = cmd.match(/assign edit\s+(.+?)\s+to\s+([A-Za-z0-9\-]+)(?:\s+for\s+(.+))?$/i);
+        const m = cmd.match(/assign edit\s+(.+?)\s+to\s+([A-Za-z0-9.\-]+)(?:\s+for\s+(.+))?$/i);
         if (!m) throw new Error("Format: Assign edit <Title> to <Editor Name/ID> for <Client>");
         const work = m[1].trim();
         const edQuery = m[2].trim().toLowerCase();
         const client = (m[3] || "Studio Project").trim();
         const ed = state.editors.find((e) => e.id.toLowerCase() === edQuery || e.name.toLowerCase().includes(edQuery));
         if (!ed) throw new Error(`Editor '${m[2]}' not found.`);
-        const res = await api("/api/tasks", { method: "POST", body: { editor_id: ed.id, work_title: work, client_name: client, work_date: "2026-12-27" } });
+        const res = await api("/api/tasks", { method: "POST", body: { editor_id: ed.id, work_title: work, client_name: client, work_date: todayISO } });
         state.tasks.unshift(res.task);
         state.aiLog.push({ role: "ai", text: `Assigned '${work}' to ${ed.name}.` });
-      } else if (lower.startsWith("create editor")) {
-        const name = cmd.replace(/create editor/i, "").trim();
-        const res = await api("/api/editors", { method: "POST", body: { name } });
-        state.editors.push(res.editor);
-        state.aiLog.push({ role: "ai", text: `Created Editor ${res.editor.id} (${res.editor.name}) with password: ${res.issued_passcode}` });
+      } else if (lower.startsWith("create editor") || lower.startsWith("create manager")) {
+        const isMgr = lower.startsWith("create manager");
+        const name = cmd.replace(/create (editor|manager)/i, "").trim();
+        const res = await api("/api/credentials", { method: "POST", body: { name, role: isMgr ? "admin_manager" : "editor" } });
+        state.users.push(res.user);
+        if (!isMgr) state.editors.push(res.user);
+        state.aiLog.push({ role: "ai", text: `Created ${res.user.role} ${res.user.id} (${res.user.name}) | Password: ${res.issued_passcode}` });
       } else {
-        state.aiLog.push({ role: "ai", text: "Try: 'Add client Aura Studio fee 50000 shoot 30/12/2026', 'Assign edit Reel Cut to Rohan for Aura', 'Create editor Neha Verma', or 'Open vault Wedding'." });
+        state.aiLog.push({ role: "ai", text: "Full Admin Commands: 'Open home/security/folders/leads/vault', 'Hide amounts' / 'Show amounts', 'Add client <Name> fee 50000 shoot 30/12/2026', 'Update client <Name> payment Paid', 'Create folder <Name>', 'Add work <Title> to folder <Name>', 'Add lead <Firm> phone +91... area Vasai', 'Assign edit <Title> to <Editor> for <Client>', 'Create editor/manager <Name>'." });
       }
     } catch (err) {
       state.aiLog.push({ role: "ai", text: `Error: ${err.message}` });
@@ -1235,6 +1614,8 @@
     try {
       if (state.showSalary) body = renderSalaryView();
       else if (state.user.role === "editor" || state.tab === "editors_work") body = renderEditorWorkspace();
+      else if (state.tab === "home" && state.user.role === "main_admin") body = renderHome();
+      else if (state.tab === "security" && state.user.role === "main_admin") body = renderSecurityVault();
       else if (state.tab === "clients" && state.user.role === "main_admin") body = renderClientSheet();
       else if (state.tab === "folders" && state.user.role === "main_admin") body = renderClientFolders();
       else if (state.tab === "leads" && state.user.role === "main_admin") body = renderLeads();
@@ -1253,6 +1634,52 @@
     if (el("logout-btn")) el("logout-btn").onclick = () => logout(false);
     if (el("sync-reconnect-btn")) el("sync-reconnect-btn").onclick = () => { showToast("Reconnecting live sync..."); bootstrap(); };
     if (el("toggle-salary-btn")) el("toggle-salary-btn").onclick = () => { state.showSalary = !state.showSalary; render(); };
+    if (el("toggle-amt-eye-btn")) el("toggle-amt-eye-btn").onclick = () => { state.hideAmounts = !state.hideAmounts; render(); };
+    if (el("open-menu-btn")) el("open-menu-btn").onclick = () => { state.drawer = "menu"; render(); };
+    document.querySelectorAll(".menu-nav-btn").forEach((b) => {
+      b.onclick = () => { state.tab = b.dataset.mtab; state.showSalary = false; state.drawer = null; render(); };
+    });
+    if (el("menu-salary-btn")) el("menu-salary-btn").onclick = () => { state.showSalary = true; state.drawer = null; render(); };
+    if (el("menu-ai-btn")) el("menu-ai-btn").onclick = () => { state.drawer = "focus_ai"; render(); };
+    if (el("menu-backup-btn")) el("menu-backup-btn").onclick = () => { state.drawer = "backup"; render(); };
+
+    // Security & Passwords Vault
+    if (el("sec-add-form")) {
+      el("sec-add-form").onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const res = await api("/api/security", {
+            method: "POST",
+            body: {
+              title: el("sec-title").value,
+              category: el("sec-cat").value,
+              email_username: el("sec-email").value,
+              secret_password: el("sec-pass").value,
+              phone_number: el("sec-phone").value,
+              domain_tool: el("sec-dom").value,
+              notes: el("sec-notes").value,
+            },
+          });
+          state.security_vault.unshift(res.item);
+          showToast("Saved to Security & Passwords Vault");
+          render();
+        } catch (err) { showToast(err.message); }
+      };
+    }
+    if (el("fs-q")) el("fs-q").oninput = (e) => { state.filters.securityQuery = e.target.value; render(); };
+    if (el("fs-cat")) el("fs-cat").onchange = (e) => { state.filters.securityCat = e.target.value; render(); };
+    document.querySelectorAll(".copy-sec-btn").forEach((b) => {
+      b.onclick = () => { navigator.clipboard.writeText(b.dataset.pw || ""); showToast("Password copied"); };
+    });
+    document.querySelectorAll(".del-sec-btn").forEach((b) => {
+      b.onclick = async () => {
+        try {
+          await api(`/api/security/${b.dataset.id}`, { method: "DELETE" });
+          state.security_vault = state.security_vault.filter((s) => s.id !== Number(b.dataset.id));
+          render();
+        } catch (err) { showToast(err.message); }
+      };
+    });
     if (el("back-from-salary")) el("back-from-salary").onclick = () => { state.showSalary = false; render(); };
     if (el("open-alerts-btn")) el("open-alerts-btn").onclick = () => { state.drawer = "alerts"; render(); };
     if (el("open-ai-btn")) el("open-ai-btn").onclick = () => { state.drawer = "focus_ai"; render(); };

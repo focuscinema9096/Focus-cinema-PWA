@@ -316,6 +316,18 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        if path == "/api/security":
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            conn = get_conn()
+            try:
+                rows = conn.execute("SELECT * FROM security_vault ORDER BY id DESC").fetchall()
+                self._send_json(200, {"security_vault": rows_to_list(rows)})
+            finally:
+                conn.close()
+            return
+
         if path == "/api/folders":
             user, _ = self._require_role(["main_admin"])
             if not user:
@@ -716,6 +728,39 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"salary": sal})
             return
 
+        if path == "/api/security":
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            data = self._read_json()
+            title = (data.get("title") or "").strip()
+            if not title:
+                self._send_json(400, {"error": "Title is required"})
+                return
+            conn = get_conn()
+            try:
+                cur = conn.execute(
+                    """INSERT INTO security_vault (title, category, email_username, secret_password, phone_number, domain_tool, notes, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        title,
+                        data.get("category") or "Website",
+                        data.get("email_username") or "",
+                        data.get("secret_password") or "",
+                        data.get("phone_number") or "",
+                        data.get("domain_tool") or "",
+                        data.get("notes") or "",
+                        utc_now(),
+                    ),
+                )
+                conn.commit()
+                row = row_to_dict(conn.execute("SELECT * FROM security_vault WHERE id = ?", (cur.lastrowid,)).fetchone())
+            finally:
+                conn.close()
+            BROKER.publish("security_updated", {"action": "create", "item": row}, target_roles={"main_admin"})
+            self._send_json(201, {"item": row})
+            return
+
         if path == "/api/folders":
             user, _ = self._require_role(["main_admin"])
             if not user:
@@ -1068,6 +1113,21 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
             return
 
         # PATCH /api/clients/<id> (Main Admin only)
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "security" and parts[2].isdigit():
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            sid = int(parts[2])
+            conn = get_conn()
+            try:
+                conn.execute("DELETE FROM security_vault WHERE id = ?", (sid,))
+                conn.commit()
+            finally:
+                conn.close()
+            BROKER.publish("security_updated", {"action": "delete", "id": sid}, target_roles={"main_admin"})
+            self._send_json(200, {"ok": True})
+            return
+
         if len(parts) == 3 and parts[0] == "api" and parts[1] == "folders" and parts[2].isdigit():
             user, _ = self._require_role(["main_admin"])
             if not user:
@@ -1081,6 +1141,40 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 conn.close()
             BROKER.publish("folder_updated", {"action": "delete", "id": fid}, target_roles={"main_admin"})
             self._send_json(200, {"ok": True})
+            return
+
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "security" and parts[2].isdigit():
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            sid = int(parts[2])
+            data = self._read_json()
+            conn = get_conn()
+            try:
+                row = conn.execute("SELECT * FROM security_vault WHERE id = ?", (sid,)).fetchone()
+                if not row:
+                    self._send_json(404, {"error": "Security item not found"})
+                    return
+                conn.execute(
+                    """UPDATE security_vault SET title = ?, category = ?, email_username = ?, secret_password = ?, phone_number = ?, domain_tool = ?, notes = ?, updated_at = ? WHERE id = ?""",
+                    (
+                        data.get("title", row["title"]),
+                        data.get("category", row["category"]),
+                        data.get("email_username", row["email_username"]),
+                        data.get("secret_password", row["secret_password"]),
+                        data.get("phone_number", row["phone_number"]),
+                        data.get("domain_tool", row["domain_tool"]),
+                        data.get("notes", row["notes"]),
+                        utc_now(),
+                        sid,
+                    ),
+                )
+                conn.commit()
+                updated = row_to_dict(conn.execute("SELECT * FROM security_vault WHERE id = ?", (sid,)).fetchone())
+            finally:
+                conn.close()
+            BROKER.publish("security_updated", {"action": "update", "item": updated}, target_roles={"main_admin"})
+            self._send_json(200, {"item": updated})
             return
 
         if len(parts) == 3 and parts[0] == "api" and parts[1] == "folder-works" and parts[2].isdigit():
@@ -1152,6 +1246,40 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 conn.close()
             BROKER.publish("client_updated", {"action": "update", "client": updated}, target_roles={"main_admin"})
             self._send_json(200, {"client": updated})
+            return
+
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "security" and parts[2].isdigit():
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            sid = int(parts[2])
+            data = self._read_json()
+            conn = get_conn()
+            try:
+                row = conn.execute("SELECT * FROM security_vault WHERE id = ?", (sid,)).fetchone()
+                if not row:
+                    self._send_json(404, {"error": "Security item not found"})
+                    return
+                conn.execute(
+                    """UPDATE security_vault SET title = ?, category = ?, email_username = ?, secret_password = ?, phone_number = ?, domain_tool = ?, notes = ?, updated_at = ? WHERE id = ?""",
+                    (
+                        data.get("title", row["title"]),
+                        data.get("category", row["category"]),
+                        data.get("email_username", row["email_username"]),
+                        data.get("secret_password", row["secret_password"]),
+                        data.get("phone_number", row["phone_number"]),
+                        data.get("domain_tool", row["domain_tool"]),
+                        data.get("notes", row["notes"]),
+                        utc_now(),
+                        sid,
+                    ),
+                )
+                conn.commit()
+                updated = row_to_dict(conn.execute("SELECT * FROM security_vault WHERE id = ?", (sid,)).fetchone())
+            finally:
+                conn.close()
+            BROKER.publish("security_updated", {"action": "update", "item": updated}, target_roles={"main_admin"})
+            self._send_json(200, {"item": updated})
             return
 
         if len(parts) == 3 and parts[0] == "api" and parts[1] == "folder-works" and parts[2].isdigit():
@@ -1233,6 +1361,21 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         parts = parsed.path.strip("/").split("/")
 
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "security" and parts[2].isdigit():
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            sid = int(parts[2])
+            conn = get_conn()
+            try:
+                conn.execute("DELETE FROM security_vault WHERE id = ?", (sid,))
+                conn.commit()
+            finally:
+                conn.close()
+            BROKER.publish("security_updated", {"action": "delete", "id": sid}, target_roles={"main_admin"})
+            self._send_json(200, {"ok": True})
+            return
+
         if len(parts) == 3 and parts[0] == "api" and parts[1] == "folders" and parts[2].isdigit():
             user, _ = self._require_role(["main_admin"])
             if not user:
@@ -1246,6 +1389,40 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 conn.close()
             BROKER.publish("folder_updated", {"action": "delete", "id": fid}, target_roles={"main_admin"})
             self._send_json(200, {"ok": True})
+            return
+
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "security" and parts[2].isdigit():
+            user, _ = self._require_role(["main_admin"])
+            if not user:
+                return
+            sid = int(parts[2])
+            data = self._read_json()
+            conn = get_conn()
+            try:
+                row = conn.execute("SELECT * FROM security_vault WHERE id = ?", (sid,)).fetchone()
+                if not row:
+                    self._send_json(404, {"error": "Security item not found"})
+                    return
+                conn.execute(
+                    """UPDATE security_vault SET title = ?, category = ?, email_username = ?, secret_password = ?, phone_number = ?, domain_tool = ?, notes = ?, updated_at = ? WHERE id = ?""",
+                    (
+                        data.get("title", row["title"]),
+                        data.get("category", row["category"]),
+                        data.get("email_username", row["email_username"]),
+                        data.get("secret_password", row["secret_password"]),
+                        data.get("phone_number", row["phone_number"]),
+                        data.get("domain_tool", row["domain_tool"]),
+                        data.get("notes", row["notes"]),
+                        utc_now(),
+                        sid,
+                    ),
+                )
+                conn.commit()
+                updated = row_to_dict(conn.execute("SELECT * FROM security_vault WHERE id = ?", (sid,)).fetchone())
+            finally:
+                conn.close()
+            BROKER.publish("security_updated", {"action": "update", "item": updated}, target_roles={"main_admin"})
+            self._send_json(200, {"item": updated})
             return
 
         if len(parts) == 3 and parts[0] == "api" and parts[1] == "folder-works" and parts[2].isdigit():
@@ -1421,6 +1598,7 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 payload["lead_template"] = tpl_row["value"] if tpl_row else ""
                 payload["folders"] = rows_to_list(conn.execute("SELECT * FROM client_folders ORDER BY id ASC").fetchall())
                 payload["folder_works"] = rows_to_list(conn.execute("SELECT * FROM folder_works ORDER BY work_date DESC, id DESC").fetchall())
+                payload["security_vault"] = rows_to_list(conn.execute("SELECT * FROM security_vault ORDER BY id DESC").fetchall())
             elif role == "admin_manager":
                 payload["editors"] = [sanitize_user(r) for r in conn.execute("SELECT * FROM users WHERE role = 'editor' ORDER BY id").fetchall()]
                 payload["tasks"] = rows_to_list(conn.execute("SELECT * FROM tasks ORDER BY id DESC").fetchall())
@@ -1431,6 +1609,7 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 payload["lead_template"] = tpl_row["value"] if tpl_row else ""
                 payload["folders"] = rows_to_list(conn.execute("SELECT * FROM client_folders ORDER BY id ASC").fetchall())
                 payload["folder_works"] = rows_to_list(conn.execute("SELECT * FROM folder_works ORDER BY work_date DESC, id DESC").fetchall())
+                payload["security_vault"] = rows_to_list(conn.execute("SELECT * FROM security_vault ORDER BY id DESC").fetchall())
             else:
                 payload["tasks"] = rows_to_list(conn.execute("SELECT * FROM tasks WHERE editor_id = ? ORDER BY id DESC", (user["id"],)).fetchall())
                 payload["salaries"] = rows_to_list(conn.execute("SELECT * FROM salaries WHERE editor_id = ? ORDER BY year_num DESC, month_num DESC", (user["id"],)).fetchall())
