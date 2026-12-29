@@ -6,6 +6,7 @@ import queue
 import re
 import secrets
 import threading
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -14,7 +15,128 @@ from db import UPLOAD_DIR, get_conn, hash_passcode, init_db, utc_now, verify_pas
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(BASE_DIR, "public")
 PORT = int(os.environ.get("PORT", "8765"))
+FIREBASE_DB_URL = os.environ.get("FIREBASE_DB_URL", "").strip().rstrip("/")
 MAX_PDF_BYTES = 15 * 1024 * 1024
+
+
+def export_snapshot(conn) -> dict:
+    return {
+        "exported_at": utc_now(),
+        "users": [dict(r) for r in conn.execute("SELECT * FROM users").fetchall()],
+        "tasks": [dict(r) for r in conn.execute("SELECT * FROM tasks").fetchall()],
+        "alerts": [dict(r) for r in conn.execute("SELECT * FROM alerts").fetchall()],
+        "salaries": [dict(r) for r in conn.execute("SELECT * FROM salaries").fetchall()],
+        "clients": [dict(r) for r in conn.execute("SELECT * FROM clients").fetchall()],
+        "pdf_vault": [dict(r) for r in conn.execute("SELECT * FROM pdf_vault").fetchall()],
+        "leads": [dict(r) for r in conn.execute("SELECT * FROM leads").fetchall()],
+        "app_settings": [dict(r) for r in conn.execute("SELECT * FROM app_settings").fetchall()],
+        "client_folders": [dict(r) for r in conn.execute("SELECT * FROM client_folders").fetchall()],
+        "folder_works": [dict(r) for r in conn.execute("SELECT * FROM folder_works").fetchall()],
+        "security_vault": [dict(r) for r in conn.execute("SELECT * FROM security_vault").fetchall()],
+    }
+
+
+def import_snapshot(conn, data: dict) -> None:
+    conn.execute("PRAGMA foreign_keys=OFF;")
+    conn.execute("DELETE FROM tasks")
+    conn.execute("DELETE FROM alerts")
+    conn.execute("DELETE FROM salaries")
+    conn.execute("DELETE FROM clients")
+    for u in data.get("users", []):
+        if u.get("id") != "ADM-001" and u.get("passcode_hash"):
+            conn.execute(
+                """INSERT OR REPLACE INTO users (id, name, role, specialty, passcode_hash, display_passcode, active, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (u["id"], u["name"], u["role"], u.get("specialty", ""), u["passcode_hash"], u.get("display_passcode", ""), u.get("active", 1), u.get("created_at", utc_now())),
+            )
+    for t in data.get("tasks", []):
+        conn.execute(
+            """INSERT INTO tasks (id, editor_id, client_name, work_title, work_date, status, notes, assigned_by, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (t["id"], t["editor_id"], t["client_name"], t["work_title"], t["work_date"], t["status"], t["notes"], t["assigned_by"], t["created_at"], t["updated_at"]),
+        )
+    for s in data.get("salaries", []):
+        conn.execute(
+            """INSERT INTO salaries (id, editor_id, month_num, year_num, monthly_salary, status, received_date, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (s["id"], s["editor_id"], s["month_num"], s["year_num"], s["monthly_salary"], s["status"], s["received_date"], s["updated_at"]),
+        )
+    for c in data.get("clients", []):
+        conn.execute(
+            """INSERT INTO clients (id, shoot_month, shoot_year, client_name, project_shoot, shoot_date, booking_date, location, deliverables, fee, advance, payment_status, shoot_status, bill_pdf_name, bill_pdf_stored, notes, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (c["id"], c["shoot_month"], c["shoot_year"], c["client_name"], c["project_shoot"], c["shoot_date"], c["booking_date"], c["location"], c["deliverables"], c["fee"], c["advance"], c["payment_status"], c["shoot_status"], c.get("bill_pdf_name", ""), c.get("bill_pdf_stored", ""), c["notes"], c["updated_at"]),
+        )
+    if "leads" in data:
+        conn.execute("DELETE FROM leads")
+        for l in data.get("leads", []):
+            conn.execute(
+                """INSERT INTO leads (id, firm_name, contact_person, area, whatsapp, instagram, website_details, status, notes, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (l["id"], l["firm_name"], l.get("contact_person", ""), l.get("area", ""), l.get("whatsapp", ""), l.get("instagram", ""), l.get("website_details", ""), l.get("status", "New Lead"), l.get("notes", ""), l.get("updated_at", utc_now())),
+            )
+    if "app_settings" in data:
+        for st_row in data.get("app_settings", []):
+            conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)", (st_row["key"], st_row["value"]))
+    if "client_folders" in data:
+        conn.execute("DELETE FROM folder_works")
+        conn.execute("DELETE FROM client_folders")
+        for f in data.get("client_folders", []):
+            conn.execute("INSERT INTO client_folders (id, name, subtitle, created_at) VALUES (?, ?, ?, ?)", (f["id"], f["name"], f.get("subtitle", ""), f.get("created_at", utc_now())))
+        for w in data.get("folder_works", []):
+            conn.execute(
+                """INSERT INTO folder_works (id, folder_id, work_date, work_month, work_year, title, deliverable, sample_url, status, notes, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (w["id"], w["folder_id"], w["work_date"], w["work_month"], w["work_year"], w["title"], w.get("deliverable", ""), w.get("sample_url", ""), w.get("status", "In Progress"), w.get("notes", ""), w.get("updated_at", utc_now())),
+            )
+    if "security_vault" in data:
+        conn.execute("DELETE FROM security_vault")
+        for sv in data.get("security_vault", []):
+            conn.execute(
+                """INSERT INTO security_vault (id, title, category, email_username, secret_password, phone_number, domain_tool, notes, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (sv["id"], sv["title"], sv.get("category", "Website"), sv.get("email_username", ""), sv.get("secret_password", ""), sv.get("phone_number", ""), sv.get("domain_tool", ""), sv.get("notes", ""), sv.get("updated_at", utc_now())),
+            )
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys=ON;")
+
+
+def sync_to_cloud() -> None:
+    if not FIREBASE_DB_URL:
+        return
+    def _push():
+        conn = get_conn()
+        try:
+            snap = export_snapshot(conn)
+            req = urllib.request.Request(
+                f"{FIREBASE_DB_URL}/studio_backup.json",
+                data=json.dumps(snap).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="PUT",
+            )
+            urllib.request.urlopen(req, timeout=8).read()
+        except Exception as exc:
+            print(f"[{utc_now()}] Cloud sync error: {exc}")
+        finally:
+            conn.close()
+    threading.Thread(target=_push, daemon=True).start()
+
+
+def restore_from_cloud() -> None:
+    if not FIREBASE_DB_URL:
+        return
+    try:
+        raw = urllib.request.urlopen(f"{FIREBASE_DB_URL}/studio_backup.json", timeout=10).read().decode("utf-8")
+        data = json.loads(raw)
+        if isinstance(data, dict) and "clients" in data and "tasks" in data:
+            conn = get_conn()
+            try:
+                import_snapshot(conn, data)
+                print(f"[{utc_now()}] Restored studio snapshot from FIREBASE_DB_URL")
+            finally:
+                conn.close()
+    except Exception as exc:
+        print(f"[{utc_now()}] Cloud restore skipped: {exc}")
 
 
 class EventBroker:
@@ -50,6 +172,7 @@ class EventBroker:
                     sub["queue"].put_nowait((event_type, message))
                 except queue.Full:
                     pass
+        sync_to_cloud()
 
 
 BROKER = EventBroker()
@@ -144,7 +267,7 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/api/health":
-            self._send_json(200, {"status": "ok", "time": utc_now()})
+            self._send_json(200, {"status": "ok", "time": utc_now(), "cloud_db": bool(FIREBASE_DB_URL)})
             return
 
         if path == "/api/events":
@@ -360,20 +483,7 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 return
             conn = get_conn()
             try:
-                snapshot = {
-                    "exported_at": utc_now(),
-                    "users": [dict(r) for r in conn.execute("SELECT * FROM users").fetchall()],
-                    "tasks": [dict(r) for r in conn.execute("SELECT * FROM tasks").fetchall()],
-                    "alerts": [dict(r) for r in conn.execute("SELECT * FROM alerts").fetchall()],
-                    "salaries": [dict(r) for r in conn.execute("SELECT * FROM salaries").fetchall()],
-                    "clients": [dict(r) for r in conn.execute("SELECT * FROM clients").fetchall()],
-                    "pdf_vault": [dict(r) for r in conn.execute("SELECT * FROM pdf_vault").fetchall()],
-                    "leads": [dict(r) for r in conn.execute("SELECT * FROM leads").fetchall()],
-                    "app_settings": [dict(r) for r in conn.execute("SELECT * FROM app_settings").fetchall()],
-                    "client_folders": [dict(r) for r in conn.execute("SELECT * FROM client_folders").fetchall()],
-                    "folder_works": [dict(r) for r in conn.execute("SELECT * FROM folder_works").fetchall()],
-                    "security_vault": [dict(r) for r in conn.execute("SELECT * FROM security_vault").fetchall()],
-                }
+                snapshot = export_snapshot(conn)
             finally:
                 conn.close()
             self._send_json(200, snapshot)
@@ -897,67 +1007,7 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
                 return
             conn = get_conn()
             try:
-                conn.execute("PRAGMA foreign_keys=OFF;")
-                conn.execute("DELETE FROM tasks")
-                conn.execute("DELETE FROM alerts")
-                conn.execute("DELETE FROM salaries")
-                conn.execute("DELETE FROM clients")
-                for u in data.get("users", []):
-                    if u.get("id") != "ADM-001" and u.get("passcode_hash"):
-                        conn.execute(
-                            """INSERT OR REPLACE INTO users (id, name, role, specialty, passcode_hash, active, created_at)
-                               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                            (u["id"], u["name"], u["role"], u.get("specialty", ""), u["passcode_hash"], u.get("active", 1), u.get("created_at", utc_now())),
-                        )
-                for t in data.get("tasks", []):
-                    conn.execute(
-                        """INSERT INTO tasks (id, editor_id, client_name, work_title, work_date, status, notes, assigned_by, created_at, updated_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (t["id"], t["editor_id"], t["client_name"], t["work_title"], t["work_date"], t["status"], t["notes"], t["assigned_by"], t["created_at"], t["updated_at"]),
-                    )
-                for s in data.get("salaries", []):
-                    conn.execute(
-                        """INSERT INTO salaries (id, editor_id, month_num, year_num, monthly_salary, status, received_date, updated_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (s["id"], s["editor_id"], s["month_num"], s["year_num"], s["monthly_salary"], s["status"], s["received_date"], s["updated_at"]),
-                    )
-                for c in data.get("clients", []):
-                    conn.execute(
-                        """INSERT INTO clients (id, shoot_month, shoot_year, client_name, project_shoot, shoot_date, booking_date, location, deliverables, fee, advance, payment_status, shoot_status, bill_pdf_name, bill_pdf_stored, notes, updated_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (c["id"], c["shoot_month"], c["shoot_year"], c["client_name"], c["project_shoot"], c["shoot_date"], c["booking_date"], c["location"], c["deliverables"], c["fee"], c["advance"], c["payment_status"], c["shoot_status"], c.get("bill_pdf_name", ""), c.get("bill_pdf_stored", ""), c["notes"], c["updated_at"]),
-                    )
-                if "leads" in data:
-                    conn.execute("DELETE FROM leads")
-                    for l in data.get("leads", []):
-                        conn.execute(
-                            """INSERT INTO leads (id, firm_name, contact_person, area, whatsapp, instagram, website_details, status, notes, updated_at)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                            (l["id"], l["firm_name"], l.get("contact_person", ""), l.get("area", ""), l.get("whatsapp", ""), l.get("instagram", ""), l.get("website_details", ""), l.get("status", "New Lead"), l.get("notes", ""), l.get("updated_at", utc_now())),
-                        )
-                if "app_settings" in data:
-                    for st_row in data.get("app_settings", []):
-                        conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)", (st_row["key"], st_row["value"]))
-                if "client_folders" in data:
-                    conn.execute("DELETE FROM folder_works")
-                    conn.execute("DELETE FROM client_folders")
-                    for f in data.get("client_folders", []):
-                        conn.execute("INSERT INTO client_folders (id, name, subtitle, created_at) VALUES (?, ?, ?, ?)", (f["id"], f["name"], f.get("subtitle", ""), f.get("created_at", utc_now())))
-                    for w in data.get("folder_works", []):
-                        conn.execute(
-                            """INSERT INTO folder_works (id, folder_id, work_date, work_month, work_year, title, deliverable, sample_url, status, notes, updated_at)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                            (w["id"], w["folder_id"], w["work_date"], w["work_month"], w["work_year"], w["title"], w.get("deliverable", ""), w.get("sample_url", ""), w.get("status", "In Progress"), w.get("notes", ""), w.get("updated_at", utc_now())),
-                        )
-                if "security_vault" in data:
-                    conn.execute("DELETE FROM security_vault")
-                    for sv in data.get("security_vault", []):
-                        conn.execute(
-                            """INSERT INTO security_vault (id, title, category, email_username, secret_password, phone_number, domain_tool, notes, updated_at)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                            (sv["id"], sv["title"], sv.get("category", "Website"), sv.get("email_username", ""), sv.get("secret_password", ""), sv.get("phone_number", ""), sv.get("domain_tool", ""), sv.get("notes", ""), sv.get("updated_at", utc_now())),
-                        )
-                conn.commit()
+                import_snapshot(conn, data)
             except Exception as exc:
                 conn.rollback()
                 self._send_json(400, {"error": f"Restore failed: {exc}"})
@@ -965,6 +1015,7 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
             finally:
                 conn.execute("PRAGMA foreign_keys=ON;")
                 conn.close()
+            sync_to_cloud()
             self._send_json(200, {"ok": True})
             return
 
@@ -1705,6 +1756,7 @@ class FocusCinemaHandler(BaseHTTPRequestHandler):
 
 def main():
     init_db()
+    restore_from_cloud()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), FocusCinemaHandler)
     print(f"Focus Cinema PWA running on http://localhost:{PORT}")
     try:
