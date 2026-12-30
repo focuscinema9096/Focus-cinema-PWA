@@ -15,6 +15,8 @@
     tab: "home",
     showSalary: false,
     hideAmounts: true,
+    cmdOpen: false,
+    cmdQuery: "",
     drawer: null, // null | 'alerts' | 'focus_ai' | 'backup'
     syncLive: false,
     deferredPrompt: null,
@@ -49,6 +51,8 @@
       folderYear: "All",
       securityCat: "All",
       securityQuery: "",
+      calMonth: new Date().getMonth() + 1,
+      calYear: new Date().getFullYear(),
       vaultCat: "All Packages",
       vaultQuery: "",
       cmpA: "11-2026",
@@ -423,6 +427,7 @@
         </div>
         <div class="topbar-right">
           <button id="sync-reconnect-btn" class="sync-pill" style="cursor:pointer;" title="Click to reconnect live sync"><span class="sync-dot ${state.syncLive ? "live" : ""}"></span><span class="sync-label">${state.syncLive ? "Live Cloud Sync" : "Offline Cache (Tap to Sync)"}</span></button>
+          <button id="open-cmd-btn" class="btn btn-ghost btn-sm mono" title="Quick Command Palette (Cmd+K)">⌘K</button>
           <button id="toggle-salary-btn" class="btn ${state.showSalary ? "btn-dark" : "btn-ghost"} btn-sm">Salary</button>
           ${role !== "editor" ? `<button id="open-alerts-btn" class="btn btn-ghost btn-sm">Alerts (${unread})</button>` : ""}
           ${role === "main_admin" ? `<button id="open-ai-btn" class="btn btn-primary btn-sm">Focus AI</button>` : ""}
@@ -440,6 +445,7 @@
       const items = [
         ["home", "Home"],
         ["clients", "Client & Shoots Sheet"],
+        ["calendar", "Studio Calendar"],
         ["folders", "Client Folders"],
         ["leads", "Client Leads & Outreach"],
         ["vault", "Packages & Quotations PDF Vault"],
@@ -447,6 +453,14 @@
         ["credentials", "Logins & Credentials"],
       ];
       return `<nav class="tabs">${items.map(([id, lbl]) => `<button class="tab-btn ${state.tab === id ? "active" : ""}" data-tab="${id}">${lbl}</button>`).join("")}</nav>`;
+    }
+    if (state.user.role === "admin_manager" || state.user.role === "editor") {
+      return `
+        <nav class="tabs">
+          <button class="tab-btn ${state.tab === "editors_work" ? "active" : ""}" data-tab="editors_work">${state.user.role === "editor" ? "My Assigned Work" : "Editors & Assignments"}</button>
+          <button class="tab-btn ${state.tab === "calendar" ? "active" : ""}" data-tab="calendar">Studio Calendar</button>
+        </nav>
+      `;
     }
     return "";
   }
@@ -505,6 +519,43 @@
               }).join("") : `<tr><td colspan="7" class="muted">No salary entries found.</td></tr>`}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>Monthly Revenue vs. Collected Overview</h3>
+          <span class="muted">Visual Studio Cashflow (${state.hideAmounts ? "Privacy Blur Active" : "Live ₹"})</span>
+        </div>
+        <div style="${state.hideAmounts ? "filter:blur(7px);transition:filter .2s;" : ""}" onmouseover="this.style.filter='none'" onmouseout="this.style.filter='${state.hideAmounts ? "blur(7px)" : "none"}'">
+          ${(() => {
+            const keys = [...new Set(state.clients.map((c) => `${c.shoot_year}-${String(c.shoot_month).padStart(2, "0")}`))].sort();
+            const bars = keys.map((k) => {
+              const [y, m] = k.split("-").map(Number);
+              const list = state.clients.filter((c) => c.shoot_year === y && c.shoot_month === m);
+              return {
+                label: `${MONTHS_SHORT[m - 1]} ${y}`,
+                bill: list.reduce((s, c) => s + Number(c.fee || 0), 0),
+                coll: list.reduce((s, c) => s + rowCollected(c), 0),
+              };
+            });
+            const maxVal = Math.max(1, ...bars.map((b) => b.bill));
+            return `
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;align-items:end;padding-top:10px;">
+                ${bars.map((b) => `
+                  <div style="background:#FAF8F5;border:1px solid var(--border);border-radius:14px;padding:12px;">
+                    <div style="display:flex;align-items:flex-end;gap:6px;height:90px;margin-bottom:8px;">
+                      <div title="Billing: ${inr(b.bill)}" style="flex:1;background:#141210;border-radius:6px 6px 0 0;height:${Math.max(8, Math.round((b.bill / maxVal) * 86))}px;"></div>
+                      <div title="Collected: ${inr(b.coll)}" style="flex:1;background:#16A34A;border-radius:6px 6px 0 0;height:${Math.max(4, Math.round((b.coll / maxVal) * 86))}px;"></div>
+                    </div>
+                    <div class="mono" style="font-size:11px;font-weight:700;">${b.label}</div>
+                    <div class="muted" style="font-size:11px;">Bill: ${inr(b.bill)}</div>
+                    <div style="font-size:11px;color:var(--ok);font-weight:600;">Coll: ${inr(b.coll)}</div>
+                  </div>
+                `).join("")}
+              </div>
+            `;
+          })()}
         </div>
       </div>
 
@@ -667,6 +718,43 @@
               }).join("")}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>Monthly Revenue vs. Collected Overview</h3>
+          <span class="muted">Visual Studio Cashflow (${state.hideAmounts ? "Privacy Blur Active" : "Live ₹"})</span>
+        </div>
+        <div style="${state.hideAmounts ? "filter:blur(7px);transition:filter .2s;" : ""}" onmouseover="this.style.filter='none'" onmouseout="this.style.filter='${state.hideAmounts ? "blur(7px)" : "none"}'">
+          ${(() => {
+            const keys = [...new Set(state.clients.map((c) => `${c.shoot_year}-${String(c.shoot_month).padStart(2, "0")}`))].sort();
+            const bars = keys.map((k) => {
+              const [y, m] = k.split("-").map(Number);
+              const list = state.clients.filter((c) => c.shoot_year === y && c.shoot_month === m);
+              return {
+                label: `${MONTHS_SHORT[m - 1]} ${y}`,
+                bill: list.reduce((s, c) => s + Number(c.fee || 0), 0),
+                coll: list.reduce((s, c) => s + rowCollected(c), 0),
+              };
+            });
+            const maxVal = Math.max(1, ...bars.map((b) => b.bill));
+            return `
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;align-items:end;padding-top:10px;">
+                ${bars.map((b) => `
+                  <div style="background:#FAF8F5;border:1px solid var(--border);border-radius:14px;padding:12px;">
+                    <div style="display:flex;align-items:flex-end;gap:6px;height:90px;margin-bottom:8px;">
+                      <div title="Billing: ${inr(b.bill)}" style="flex:1;background:#141210;border-radius:6px 6px 0 0;height:${Math.max(8, Math.round((b.bill / maxVal) * 86))}px;"></div>
+                      <div title="Collected: ${inr(b.coll)}" style="flex:1;background:#16A34A;border-radius:6px 6px 0 0;height:${Math.max(4, Math.round((b.coll / maxVal) * 86))}px;"></div>
+                    </div>
+                    <div class="mono" style="font-size:11px;font-weight:700;">${b.label}</div>
+                    <div class="muted" style="font-size:11px;">Bill: ${inr(b.bill)}</div>
+                    <div style="font-size:11px;color:var(--ok);font-weight:600;">Coll: ${inr(b.coll)}</div>
+                  </div>
+                `).join("")}
+              </div>
+            `;
+          })()}
         </div>
       </div>
 
@@ -970,6 +1058,7 @@
                   </td>
                   <td><input class="c-inl" data-id="${c.id}" data-f="notes" value="${esc(c.notes)}" style="min-width:120px;padding:5px 7px;"></td>
                   <td class="no-print" style="white-space:nowrap;">
+                    ${c.payment_status !== "Paid" ? `<button class="btn btn-sm wa-remind-btn" data-id="${c.id}" style="background:#16A34A;color:#fff;">WA Remind</button>` : ""}
                     <button class="btn btn-ghost btn-sm copy-next-btn" data-id="${c.id}">Copy</button>
                     <button class="btn btn-danger btn-sm del-client-btn" data-id="${c.id}">Del</button>
                   </td>
@@ -977,6 +1066,43 @@
               `).join("")}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>Monthly Revenue vs. Collected Overview</h3>
+          <span class="muted">Visual Studio Cashflow (${state.hideAmounts ? "Privacy Blur Active" : "Live ₹"})</span>
+        </div>
+        <div style="${state.hideAmounts ? "filter:blur(7px);transition:filter .2s;" : ""}" onmouseover="this.style.filter='none'" onmouseout="this.style.filter='${state.hideAmounts ? "blur(7px)" : "none"}'">
+          ${(() => {
+            const keys = [...new Set(state.clients.map((c) => `${c.shoot_year}-${String(c.shoot_month).padStart(2, "0")}`))].sort();
+            const bars = keys.map((k) => {
+              const [y, m] = k.split("-").map(Number);
+              const list = state.clients.filter((c) => c.shoot_year === y && c.shoot_month === m);
+              return {
+                label: `${MONTHS_SHORT[m - 1]} ${y}`,
+                bill: list.reduce((s, c) => s + Number(c.fee || 0), 0),
+                coll: list.reduce((s, c) => s + rowCollected(c), 0),
+              };
+            });
+            const maxVal = Math.max(1, ...bars.map((b) => b.bill));
+            return `
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;align-items:end;padding-top:10px;">
+                ${bars.map((b) => `
+                  <div style="background:#FAF8F5;border:1px solid var(--border);border-radius:14px;padding:12px;">
+                    <div style="display:flex;align-items:flex-end;gap:6px;height:90px;margin-bottom:8px;">
+                      <div title="Billing: ${inr(b.bill)}" style="flex:1;background:#141210;border-radius:6px 6px 0 0;height:${Math.max(8, Math.round((b.bill / maxVal) * 86))}px;"></div>
+                      <div title="Collected: ${inr(b.coll)}" style="flex:1;background:#16A34A;border-radius:6px 6px 0 0;height:${Math.max(4, Math.round((b.coll / maxVal) * 86))}px;"></div>
+                    </div>
+                    <div class="mono" style="font-size:11px;font-weight:700;">${b.label}</div>
+                    <div class="muted" style="font-size:11px;">Bill: ${inr(b.bill)}</div>
+                    <div style="font-size:11px;color:var(--ok);font-weight:600;">Coll: ${inr(b.coll)}</div>
+                  </div>
+                `).join("")}
+              </div>
+            `;
+          })()}
         </div>
       </div>
 
@@ -1188,12 +1314,52 @@
                       </select>
                     </td>
                     <td><input class="l-inl" data-id="${l.id}" data-f="notes" value="${esc(l.notes)}" placeholder="Follow-up note" style="min-width:120px;padding:5px 7px;"></td>
-                    <td><button class="btn btn-danger btn-sm del-lead-btn" data-id="${l.id}">Del</button></td>
+                    <td style="white-space:nowrap;">
+                      <button class="btn btn-dark btn-sm convert-lead-btn" data-id="${l.id}">Convert</button>
+                      <button class="btn btn-danger btn-sm del-lead-btn" data-id="${l.id}">Del</button>
+                    </td>
                   </tr>
                 `;
               }).join("")}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>Monthly Revenue vs. Collected Overview</h3>
+          <span class="muted">Visual Studio Cashflow (${state.hideAmounts ? "Privacy Blur Active" : "Live ₹"})</span>
+        </div>
+        <div style="${state.hideAmounts ? "filter:blur(7px);transition:filter .2s;" : ""}" onmouseover="this.style.filter='none'" onmouseout="this.style.filter='${state.hideAmounts ? "blur(7px)" : "none"}'">
+          ${(() => {
+            const keys = [...new Set(state.clients.map((c) => `${c.shoot_year}-${String(c.shoot_month).padStart(2, "0")}`))].sort();
+            const bars = keys.map((k) => {
+              const [y, m] = k.split("-").map(Number);
+              const list = state.clients.filter((c) => c.shoot_year === y && c.shoot_month === m);
+              return {
+                label: `${MONTHS_SHORT[m - 1]} ${y}`,
+                bill: list.reduce((s, c) => s + Number(c.fee || 0), 0),
+                coll: list.reduce((s, c) => s + rowCollected(c), 0),
+              };
+            });
+            const maxVal = Math.max(1, ...bars.map((b) => b.bill));
+            return `
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;align-items:end;padding-top:10px;">
+                ${bars.map((b) => `
+                  <div style="background:#FAF8F5;border:1px solid var(--border);border-radius:14px;padding:12px;">
+                    <div style="display:flex;align-items:flex-end;gap:6px;height:90px;margin-bottom:8px;">
+                      <div title="Billing: ${inr(b.bill)}" style="flex:1;background:#141210;border-radius:6px 6px 0 0;height:${Math.max(8, Math.round((b.bill / maxVal) * 86))}px;"></div>
+                      <div title="Collected: ${inr(b.coll)}" style="flex:1;background:#16A34A;border-radius:6px 6px 0 0;height:${Math.max(4, Math.round((b.coll / maxVal) * 86))}px;"></div>
+                    </div>
+                    <div class="mono" style="font-size:11px;font-weight:700;">${b.label}</div>
+                    <div class="muted" style="font-size:11px;">Bill: ${inr(b.bill)}</div>
+                    <div style="font-size:11px;color:var(--ok);font-weight:600;">Coll: ${inr(b.coll)}</div>
+                  </div>
+                `).join("")}
+              </div>
+            `;
+          })()}
         </div>
       </div>
 
@@ -1265,6 +1431,43 @@
         </div>
       </div>
 
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>Monthly Revenue vs. Collected Overview</h3>
+          <span class="muted">Visual Studio Cashflow (${state.hideAmounts ? "Privacy Blur Active" : "Live ₹"})</span>
+        </div>
+        <div style="${state.hideAmounts ? "filter:blur(7px);transition:filter .2s;" : ""}" onmouseover="this.style.filter='none'" onmouseout="this.style.filter='${state.hideAmounts ? "blur(7px)" : "none"}'">
+          ${(() => {
+            const keys = [...new Set(state.clients.map((c) => `${c.shoot_year}-${String(c.shoot_month).padStart(2, "0")}`))].sort();
+            const bars = keys.map((k) => {
+              const [y, m] = k.split("-").map(Number);
+              const list = state.clients.filter((c) => c.shoot_year === y && c.shoot_month === m);
+              return {
+                label: `${MONTHS_SHORT[m - 1]} ${y}`,
+                bill: list.reduce((s, c) => s + Number(c.fee || 0), 0),
+                coll: list.reduce((s, c) => s + rowCollected(c), 0),
+              };
+            });
+            const maxVal = Math.max(1, ...bars.map((b) => b.bill));
+            return `
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;align-items:end;padding-top:10px;">
+                ${bars.map((b) => `
+                  <div style="background:#FAF8F5;border:1px solid var(--border);border-radius:14px;padding:12px;">
+                    <div style="display:flex;align-items:flex-end;gap:6px;height:90px;margin-bottom:8px;">
+                      <div title="Billing: ${inr(b.bill)}" style="flex:1;background:#141210;border-radius:6px 6px 0 0;height:${Math.max(8, Math.round((b.bill / maxVal) * 86))}px;"></div>
+                      <div title="Collected: ${inr(b.coll)}" style="flex:1;background:#16A34A;border-radius:6px 6px 0 0;height:${Math.max(4, Math.round((b.coll / maxVal) * 86))}px;"></div>
+                    </div>
+                    <div class="mono" style="font-size:11px;font-weight:700;">${b.label}</div>
+                    <div class="muted" style="font-size:11px;">Bill: ${inr(b.bill)}</div>
+                    <div style="font-size:11px;color:var(--ok);font-weight:600;">Coll: ${inr(b.coll)}</div>
+                  </div>
+                `).join("")}
+              </div>
+            `;
+          })()}
+        </div>
+      </div>
+
       ${advBookingsHtml}
 
       <div class="card no-print">
@@ -1328,6 +1531,43 @@
         </div>
       </div>
 
+      <div class="card no-print">
+        <div class="card-head">
+          <h3>Monthly Revenue vs. Collected Overview</h3>
+          <span class="muted">Visual Studio Cashflow (${state.hideAmounts ? "Privacy Blur Active" : "Live ₹"})</span>
+        </div>
+        <div style="${state.hideAmounts ? "filter:blur(7px);transition:filter .2s;" : ""}" onmouseover="this.style.filter='none'" onmouseout="this.style.filter='${state.hideAmounts ? "blur(7px)" : "none"}'">
+          ${(() => {
+            const keys = [...new Set(state.clients.map((c) => `${c.shoot_year}-${String(c.shoot_month).padStart(2, "0")}`))].sort();
+            const bars = keys.map((k) => {
+              const [y, m] = k.split("-").map(Number);
+              const list = state.clients.filter((c) => c.shoot_year === y && c.shoot_month === m);
+              return {
+                label: `${MONTHS_SHORT[m - 1]} ${y}`,
+                bill: list.reduce((s, c) => s + Number(c.fee || 0), 0),
+                coll: list.reduce((s, c) => s + rowCollected(c), 0),
+              };
+            });
+            const maxVal = Math.max(1, ...bars.map((b) => b.bill));
+            return `
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;align-items:end;padding-top:10px;">
+                ${bars.map((b) => `
+                  <div style="background:#FAF8F5;border:1px solid var(--border);border-radius:14px;padding:12px;">
+                    <div style="display:flex;align-items:flex-end;gap:6px;height:90px;margin-bottom:8px;">
+                      <div title="Billing: ${inr(b.bill)}" style="flex:1;background:#141210;border-radius:6px 6px 0 0;height:${Math.max(8, Math.round((b.bill / maxVal) * 86))}px;"></div>
+                      <div title="Collected: ${inr(b.coll)}" style="flex:1;background:#16A34A;border-radius:6px 6px 0 0;height:${Math.max(4, Math.round((b.coll / maxVal) * 86))}px;"></div>
+                    </div>
+                    <div class="mono" style="font-size:11px;font-weight:700;">${b.label}</div>
+                    <div class="muted" style="font-size:11px;">Bill: ${inr(b.bill)}</div>
+                    <div style="font-size:11px;color:var(--ok);font-weight:600;">Coll: ${inr(b.coll)}</div>
+                  </div>
+                `).join("")}
+              </div>
+            `;
+          })()}
+        </div>
+      </div>
+
       ${advBookingsHtml}
 
       <div class="card no-print">
@@ -1343,6 +1583,86 @@
           <div class="kpi-card"><small>${lblA} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stA.billing)}</b><div class="muted">${privInr(stA.collected)} coll &bull; ${privInr(stA.pending)} pend</div></div>
           <div class="kpi-card"><small>${lblB} (Billing / Coll / Pend)</small><b style="font-size:17px;">${privInr(stB.billing)}</b><div class="muted">${privInr(stB.collected)} coll &bull; ${privInr(stB.pending)} pend</div></div>
           <div class="kpi-card"><small>Combined 2-Month Total</small><b style="font-size:19px;color:var(--ok);">${privInr(stA.billing + stB.billing)}</b><div class="muted">${privInr(stA.collected + stB.collected)} coll &bull; ${privInr(stA.pending + stB.pending)} pend</div></div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderCalendar() {
+    const m = state.filters.calMonth;
+    const y = state.filters.calYear;
+    const firstDay = new Date(y, m - 1, 1).getDay();
+    const daysInMonth = new Date(y, m, 0).getDate();
+    const todayISO = new Date().toISOString().slice(0, 10);
+    const isAdmin = state.user.role === "main_admin";
+
+    const cells = [];
+    for (let i = 0; i < firstDay; i++) cells.push(`<div></div>`);
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const dayShoots = isAdmin ? state.clients.filter((c) => c.shoot_date === iso) : [];
+      const dayEdits = state.tasks.filter((t) => t.work_date === iso);
+      cells.push(`
+        <div class="cal-cell ${iso === todayISO ? "today" : ""}">
+          <div class="cal-day">${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}</div>
+          ${dayShoots.map((c) => `<div class="cal-ev ${c.payment_status === "Advance" ? "adv" : "shoot"}" title="${esc(c.client_name)} — ${esc(c.project_shoot)}">🎬 ${esc(c.client_name)}</div>`).join("")}
+          ${dayEdits.map((t) => `<div class="cal-ev edit" title="${esc(t.work_title)} (${esc(t.status)})">✂️ ${esc(t.work_title)}</div>`).join("")}
+        </div>
+      `);
+    }
+
+    return `
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Studio Production Calendar — ${MONTHS[m - 1]} ${y}</h3>
+            <div class="muted">Live view of scheduled shoots (red/amber) and video edit deadlines (blue)</div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button id="cal-prev-btn" class="btn btn-ghost btn-sm">&larr; Prev</button>
+            <button id="cal-today-btn" class="btn btn-dark btn-sm">Today</button>
+            <button id="cal-next-btn" class="btn btn-ghost btn-sm">Next &rarr;</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto;">
+          <div class="cal-grid" style="min-width:780px;">
+            ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<div class="cal-head">${d}</div>`).join("")}
+            ${cells.join("")}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderCmdPalette() {
+    if (!state.cmdOpen) return "";
+    const isAdmin = state.user.role === "main_admin";
+    const cmds = [
+      ...(isAdmin ? [
+        { label: "Go to Home Dashboard", k: "Home", run: () => { state.tab = "home"; state.showSalary = false; } },
+        { label: "Go to Client & Shoots Sheet", k: "Clients", run: () => { state.tab = "clients"; state.showSalary = false; } },
+        { label: "Go to Client Folders", k: "Folders", run: () => { state.tab = "folders"; state.showSalary = false; } },
+        { label: "Go to Client Leads & Outreach", k: "Leads", run: () => { state.tab = "leads"; state.showSalary = false; } },
+        { label: "Go to Security & Passwords Vault", k: "Security", run: () => { state.tab = "security"; state.showSalary = false; } },
+        { label: "Go to Packages & Quotations PDF Vault", k: "PDF Vault", run: () => { state.tab = "vault"; state.showSalary = false; } },
+        { label: "Go to Logins & Credentials", k: "Logins", run: () => { state.tab = "credentials"; state.showSalary = false; } },
+        { label: state.hideAmounts ? "Reveal All Amounts (Privacy Off)" : "Hide All Amounts (Privacy On)", k: "Eye Toggle", run: () => { state.hideAmounts = !state.hideAmounts; } },
+        { label: "Open Focus AI Assistant", k: "AI", run: () => { state.drawer = "focus_ai"; } },
+        { label: "Open Backup / Restore JSON", k: "Backup", run: () => { state.drawer = "backup"; } },
+      ] : []),
+      { label: "Go to Studio Calendar", k: "Calendar", run: () => { state.tab = "calendar"; state.showSalary = false; } },
+      { label: "Go to Editors & Assignments", k: "Edits", run: () => { state.tab = "editors_work"; state.showSalary = false; } },
+      { label: "Open Monthly Salary Payouts", k: "Salary", run: () => { state.showSalary = true; } },
+    ];
+    const q = state.cmdQuery.toLowerCase();
+    const filtered = cmds.filter((c) => !q || `${c.label} ${c.k}`.toLowerCase().includes(q));
+    return `
+      <div class="cmd-backdrop" id="cmd-bg">
+        <div class="cmd-box">
+          <input id="cmd-inp" placeholder="Type a command or jump to any section..." value="${esc(state.cmdQuery)}" autofocus>
+          <div class="cmd-list">
+            ${filtered.map((c, idx) => `<div class="cmd-item" data-cidx="${idx}"><span>${esc(c.label)}</span><span class="mono muted">${esc(c.k)}</span></div>`).join("")}
+          </div>
         </div>
       </div>
     `;
@@ -1636,6 +1956,7 @@
     let body = "";
     try {
       if (state.showSalary) body = renderSalaryView();
+      else if (state.tab === "calendar") body = renderCalendar();
       else if (state.user.role === "editor" || state.tab === "editors_work") body = renderEditorWorkspace();
       else if (state.tab === "home" && state.user.role === "main_admin") body = renderHome();
       else if (state.tab === "security" && state.user.role === "main_admin") body = renderSecurityVault();
@@ -1648,7 +1969,7 @@
       body = `<div class="card"><h3>View Error</h3><p class="muted">${esc(err.message)}</p></div>`;
     }
 
-    appEl.innerHTML = `<div class="app-shell">${renderTopBar()}${renderMainTabs()}${body}</div>${renderDrawer()}`;
+    appEl.innerHTML = `<div class="app-shell">${renderTopBar()}${renderMainTabs()}${body}</div>${renderDrawer()}${renderCmdPalette()}`;
     bindEvents();
   }
 
@@ -1656,6 +1977,78 @@
     const el = (id) => document.getElementById(id);
     if (el("logout-btn")) el("logout-btn").onclick = () => logout(false);
     if (el("sync-reconnect-btn")) el("sync-reconnect-btn").onclick = () => { showToast("Reconnecting live sync..."); bootstrap(); };
+    if (el("open-cmd-btn")) el("open-cmd-btn").onclick = () => { state.cmdOpen = true; state.cmdQuery = ""; render(); setTimeout(() => el("cmd-inp")?.focus(), 20); };
+    if (el("cmd-bg")) el("cmd-bg").onclick = (e) => { if (e.target.id === "cmd-bg") { state.cmdOpen = false; render(); } };
+    if (el("cmd-inp")) el("cmd-inp").oninput = (e) => { state.cmdQuery = e.target.value; render(); setTimeout(() => { const i = el("cmd-inp"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 0); };
+    document.querySelectorAll("[data-cidx]").forEach((item) => {
+      item.onclick = () => {
+        const isAdmin = state.user.role === "main_admin";
+        const cmds = [
+          ...(isAdmin ? [
+            () => { state.tab = "home"; state.showSalary = false; },
+            () => { state.tab = "clients"; state.showSalary = false; },
+            () => { state.tab = "folders"; state.showSalary = false; },
+            () => { state.tab = "leads"; state.showSalary = false; },
+            () => { state.tab = "security"; state.showSalary = false; },
+            () => { state.tab = "vault"; state.showSalary = false; },
+            () => { state.tab = "credentials"; state.showSalary = false; },
+            () => { state.hideAmounts = !state.hideAmounts; },
+            () => { state.drawer = "focus_ai"; },
+            () => { state.drawer = "backup"; },
+          ] : []),
+          () => { state.tab = "calendar"; state.showSalary = false; },
+          () => { state.tab = "editors_work"; state.showSalary = false; },
+          () => { state.showSalary = true; },
+        ];
+        const q = state.cmdQuery.toLowerCase();
+        const labels = [
+          ...(isAdmin ? ["go to home dashboard home","go to client & shoots sheet clients","go to client folders folders","go to client leads & outreach leads","go to security & passwords vault security","go to packages & quotations pdf vault pdf vault","go to logins & credentials logins","reveal hide all amounts eye toggle","open focus ai assistant ai","open backup / restore json backup"] : []),
+          "go to studio calendar calendar", "go to editors & assignments edits", "open monthly salary payouts salary"
+        ];
+        const matching = cmds.filter((_, idx) => !q || labels[idx].includes(q));
+        const fn = matching[Number(item.dataset.cidx)];
+        state.cmdOpen = false;
+        if (fn) fn();
+        render();
+      };
+    });
+    if (el("cal-prev-btn")) el("cal-prev-btn").onclick = () => { state.filters.calMonth--; if (state.filters.calMonth < 1) { state.filters.calMonth = 12; state.filters.calYear--; } render(); };
+    if (el("cal-next-btn")) el("cal-next-btn").onclick = () => { state.filters.calMonth++; if (state.filters.calMonth > 12) { state.filters.calMonth = 1; state.filters.calYear++; } render(); };
+    if (el("cal-today-btn")) el("cal-today-btn").onclick = () => { const d = new Date(); state.filters.calMonth = d.getMonth() + 1; state.filters.calYear = d.getFullYear(); render(); };
+
+    document.querySelectorAll(".wa-remind-btn").forEach((b) => {
+      b.onclick = () => {
+        const c = state.clients.find((x) => x.id === Number(b.dataset.id));
+        if (!c) return;
+        const phone = prompt(`Enter WhatsApp number for ${c.client_name} (with country code or 10-digit):`, "91");
+        if (!phone) return;
+        const digits = phone.replace(/\D/g, "");
+        const clean = digits.length === 10 ? `91${digits}` : digits;
+        const msg = `Hi ${c.client_name}, Focus Cinema here! Friendly reminder regarding your pending balance of ${inr(rowPending(c))} for ${c.project_shoot || "our shoot"}. Thank you!`;
+        window.open(`https://wa.me/${clean}?text=${encodeURIComponent(msg)}`, "_blank", "noopener");
+      };
+    });
+    document.querySelectorAll(".convert-lead-btn").forEach((b) => {
+      b.onclick = async () => {
+        const l = state.leads.find((x) => x.id === Number(b.dataset.id));
+        if (!l) return;
+        try {
+          const d = new Date();
+          const iso = d.toISOString().slice(0, 10);
+          const resC = await api("/api/clients", {
+            method: "POST",
+            body: { shoot_month: d.getMonth() + 1, shoot_year: d.getFullYear(), client_name: l.firm_name, project_shoot: "Real Estate Shoot", shoot_date: iso, booking_date: iso, location: l.area, fee: 0, advance: 0, payment_status: "Pending", shoot_status: "Scheduled", notes: `Converted from Lead (${l.contact_person || l.whatsapp})` },
+          });
+          state.clients.unshift(resC.client);
+          const resL = await api(`/api/leads/${l.id}`, { method: "PATCH", body: { status: "Converted" } });
+          const li = state.leads.findIndex((x) => x.id === l.id);
+          if (li >= 0) state.leads[li] = resL.lead;
+          showToast(`Converted '${l.firm_name}' to Client Sheet!`);
+          render();
+        } catch (err) { showToast(err.message); }
+      };
+    });
+
     if (el("toggle-salary-btn")) el("toggle-salary-btn").onclick = () => { state.showSalary = !state.showSalary; render(); };
     if (el("toggle-amt-eye-btn")) el("toggle-amt-eye-btn").onclick = () => { state.hideAmounts = !state.hideAmounts; render(); };
     if (el("open-menu-btn")) el("open-menu-btn").onclick = () => { state.drawer = "menu"; render(); };
@@ -2149,6 +2542,20 @@
       };
     }
   }
+
+  window.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && state.token && state.user) {
+      e.preventDefault();
+      state.cmdOpen = !state.cmdOpen;
+      state.cmdQuery = "";
+      render();
+      if (state.cmdOpen) setTimeout(() => document.getElementById("cmd-inp")?.focus(), 20);
+    } else if (e.key === "Escape" && (state.cmdOpen || state.drawer)) {
+      state.cmdOpen = false;
+      state.drawer = null;
+      render();
+    }
+  });
 
   bootstrap();
 })();
